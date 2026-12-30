@@ -43,16 +43,14 @@ class DriveClient:
         self._service = self._build_service()
 
     def _build_service(self):
-        if self.settings.google_service_account_json:
-            info = _load_service_account_info(self.settings.google_service_account_json)
-            creds = service_account.Credentials.from_service_account_info(
-                info, scopes=DRIVE_SCOPES
-            )
-        elif (
+        # Prefer OAuth refresh token over Service Account because personal Gmail
+        # Drive rejects file creation by Service Accounts (storageQuotaExceeded).
+        if (
             self.settings.google_refresh_token
             and self.settings.google_oauth_client_id
             and self.settings.google_oauth_client_secret
         ):
+            logger.info("DriveClient : authentification via OAuth refresh token.")
             creds = oauth_credentials.Credentials(
                 token=None,
                 refresh_token=self.settings.google_refresh_token,
@@ -61,10 +59,16 @@ class DriveClient:
                 client_secret=self.settings.google_oauth_client_secret,
                 scopes=DRIVE_SCOPES,
             )
+        elif self.settings.google_service_account_json:
+            logger.info("DriveClient : authentification via compte de service.")
+            info = _load_service_account_info(self.settings.google_service_account_json)
+            creds = service_account.Credentials.from_service_account_info(
+                info, scopes=DRIVE_SCOPES
+            )
         else:
             raise RuntimeError(
-                "Google Drive non configuré : renseignez GOOGLE_SERVICE_ACCOUNT_JSON "
-                "ou GOOGLE_REFRESH_TOKEN + OAuth credentials."
+                "Google Drive non configuré : renseignez GOOGLE_REFRESH_TOKEN (+ OAuth credentials) "
+                "ou GOOGLE_SERVICE_ACCOUNT_JSON."
             )
         return build("drive", "v3", credentials=creds, cache_discovery=False)
 

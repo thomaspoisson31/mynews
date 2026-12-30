@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}Politique de confidentialité — {{ app_name }}{% endblock %}
+
+{% block content %}
+<header class="site-header">
+  <div class="container header-inner">
+    <div class="header-meta-left">
+      <span class="edition-date-top">Informations légales</span>
+    </div>
+    <a href="/" class="masthead-brand">
+      <span class="masthead-title">{{ app_name }}</span>
+    </a>
+    <div class="header-actions">
+      <button type="button" class="btn-icon theme-toggle" aria-label="Mode clair / sombre" title="Mode clair / sombre">
+        <span class="theme-icon-light">☀</span>
+        <span class="theme-icon-dark">☾</span>
+      </button>
+      <a href="/login" class="btn-ghost">Retour</a>
+    </div>
+  </div>
+</header>
+
+<main class="container main-content" style="max-width: 760px;">
+  <article class="story-card" style="padding: 2rem;">
+    <div class="masthead-kicker">Confidentialité</div>
+    <h1 class="auth-title" style="text-align: left;">Politique de confidentialité</h1>
+    <p class="auth-subtitle" style="text-align: left;">
+      Dernière mise à jour : {{ updated_date }}
+    </p>
+
+    <h2>1. Nature de l'application</h2>
+    <p>
+      <strong>{{ app_name }}</strong> est une application web strictement privée et personnelle,
+      destinée exclusivement à son propriétaire (accès restreint par liste blanche d'adresse email).
+      Elle ne propose aucune inscription publique et ne collecte aucune donnée à des fins commerciales.
+    </p>
+
+    <h2>2. Données Google utilisées</h2>
+    <ul>
+      <li>
+        <strong>Authentification (Google OAuth 2.0)</strong> : l'application accède uniquement
+        à l'adresse email vérifiée, au nom et à la photo de profil afin de vérifier l'autorisation
+        d'accès.
+      </li>
+      <li>
+        <strong>Google Drive API</strong> : l'application lit les fichiers de configuration et les
+        notes personnelles du dossier Drive choisi par le propriétaire, et enregistre les éditions
+        générées au format JSON dans le sous-dossier <code>/archives/</code> de ce même Drive.
+      </li>
+    </ul>
+
+    <h2>3. Stockage, sécurité et cookies</h2>
+    <p>
+      L'application est <strong>100 % stateless</strong> : aucune base de données externe et aucun
+      fichier de données utilisateur ne sont conservés sur le serveur. Toutes les éditions restent
+      exclusivement stockées sur le Google Drive du propriétaire (conservation glissante de 7 jours).
+    </p>
+    <p>
+      Un seul cookie technique signé (<code>HttpOnly</code>, <code>Secure</code>) est utilisé pour
+      maintenir la session d'authentification. Aucun cookie publicitaire ou outil de suivi n'est présent.
+    </p>
+
+    <h2>4. Partage des données</h2>
+    <p>
+      Les extraits de centres d'intérêt sélectionnés sont transmis uniquement à l'API Google Gemini
+      pour générer les résumés quotidiens demandés par le propriétaire. Aucune donnée n'est vendue,
+      louée ou partagée avec des tiers.
+    </p>
+
+    <h2>5. Révocation d'accès</h2>
+    <p>
+      L'accès accordé via Google OAuth peut être révoqué à tout moment depuis les paramètres de
+      sécurité du compte Google :
+      <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer" class="read-link">
+        myaccount.google.com/permissions
+      </a>.
+    </p>
+  </article>
+</main>
+{% endblock %}

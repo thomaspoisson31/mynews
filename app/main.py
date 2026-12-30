@@ -117,6 +117,19 @@ async def health() -> dict[str, Any]:
     }
 
 
+@app.get("/privacy", response_class=HTMLResponse)
+async def privacy_page(request: Request, settings: Settings = Depends(get_settings)):
+    """Public privacy policy page required for Google OAuth app publication."""
+    return templates.TemplateResponse(
+        request,
+        "privacy.html",
+        {
+            "app_name": settings.app_name,
+            "updated_date": "30 décembre 2026",
+        },
+    )
+
+
 @app.get("/login", response_class=HTMLResponse)
 async def login_page(request: Request, settings: Settings = Depends(get_settings)):
     user = get_current_user(request, settings)
