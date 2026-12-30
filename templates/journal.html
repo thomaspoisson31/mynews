@@ -1,0 +1,237 @@
+{% extends "base.html" %}
+{% block title %}{{ app_name }}{% if edition %} — {{ edition.edition_date | fr_date }}{% endif %}{% endblock %}
+
+{% macro tag_class(tag) -%}
+  {%- if tag == "Actualité" -%}tag-news
+  {%- elif "Souvenir" in tag or "saviez" in tag -%}tag-cold
+  {%- elif tag == "Vidéo" -%}tag-video
+  {%- elif tag == "Podcast" -%}tag-podcast
+  {%- else -%}tag-news{%- endif -%}
+{%- endmacro %}
+
+{% block content %}
+<header class="site-header">
+  <div class="container header-inner">
+    <div class="header-meta-left">
+      <span class="edition-date-top">
+        {% if edition %}
+          {{ edition.edition_date | fr_date }}
+        {% else %}
+          Édition quotidienne
+        {% endif %}
+      </span>
+      {% if is_demo %}
+        <span class="demo-pill">Mode démo</span>
+      {% endif %}
+    </div>
+
+    <a href="/" class="masthead-brand">
+      <span class="masthead-title">{{ app_name }}</span>
+    </a>
+
+    <div class="header-actions">
+      <button type="button" class="btn-icon theme-toggle" aria-label="Basculer entre mode clair et sombre" title="Mode clair / sombre">
+        <span class="theme-icon-light">☀</span>
+        <span class="theme-icon-dark">☾</span>
+      </button>
+
+      {% if can_refresh %}
+        <button type="button" id="refresh-btn" class="btn-ghost" title="Générer une nouvelle édition maintenant">
+          <span class="refresh-spinner" hidden></span>
+          <span class="refresh-label">↻ Rafraîchir</span>
+        </button>
+      {% endif %}
+
+      {% if user and not user.is_demo %}
+        <a href="/logout" class="btn-ghost" title="Déconnexion ({{ user.email }})">Sortir</a>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="container subheader-bar">
+    <div class="freshness-info">
+      {% if edition %}
+        <span class="freshness-dot" aria-hidden="true"></span>
+        <span>
+          Généré le <strong>{{ edition.generated_at | fr_datetime(timezone) }}</strong>
+        </span>
+        {% if edition.sources_scanned %}
+          <span class="meta-sep">•</span>
+          <span>{{ edition.sources_scanned }} sources analysées</span>
+        {% endif %}
+      {% else %}
+        <span>En attente de votre première édition</span>
+      {% endif %}
+    </div>
+
+    {% if archives %}
+      <nav class="archive-switcher" aria-label="Historique des 7 dernières éditions">
+        <label for="archive-select" class="sr-only">Choisir une édition</label>
+        <span class="archive-label">Archives :</span>
+        <select id="archive-select" class="archive-select">
+          {% for meta in archives %}
+            <option value="{{ meta.date }}" {% if meta.date == selected_date %}selected{% endif %}>
+              {% if loop.first %}Dernière — {% endif %}{{ meta.date | fr_short }} ({{ meta.date }})
+            </option>
+          {% endfor %}
+        </select>
+      </nav>
+    {% endif %}
+  </div>
+</header>
+
+<main class="container main-content">
+  {% if config_error %}
+    <div class="empty-state">
+      <h2>Configuration en cours</h2>
+      <p>{{ config_error }}</p>
+    </div>
+  {% elif not edition %}
+    <div class="empty-state">
+      <h2>Aucune édition disponible</h2>
+      <p>
+        Votre mini-journal n'a pas encore généré sa première édition dans Google Drive
+        (<code>/archives/</code>).
+      </p>
+      {% if can_refresh %}
+        <button type="button" id="refresh-btn-empty" class="btn btn-primary" data-trigger-refresh>
+          Générer l'édition du jour maintenant
+        </button>
+      {% endif %}
+    </div>
+  {% else %}
+    {% if edition.editorial_note %}
+      <section class="editorial-note" aria-label="Édito du jour">
+        <span class="editorial-label">L'édito</span>
+        <p>{{ edition.editorial_note }}</p>
+      </section>
+    {% endif %}
+
+    {% if tags_present | length > 1 %}
+      <nav class="filter-bar" aria-label="Filtrer par format">
+        <button type="button" class="filter-chip is-active" data-filter="all">
+          Tout ({{ edition.articles | length }})
+        </button>
+        {% for t in tags_present %}
+          <button type="button" class="filter-chip" data-filter="{{ t }}">
+            {{ t }}
+          </button>
+        {% endfor %}
+      </nav>
+    {% endif %}
+
+    {% if featured %}
+      <article class="hero-card" data-tag="{{ featured.tag }}">
+        <div class="hero-media">
+          {% if featured.image_url %}
+            <img src="{{ featured.image_url }}" alt="{{ featured.title }}" loading="eager" referrerpolicy="no-referrer">
+          {% else %}
+            <div class="media-placeholder">{{ featured.category }}</div>
+          {% endif %}
+          <span class="card-tag hero-tag-overlay {{ tag_class(featured.tag) }}">{{ featured.tag }}</span>
+        </div>
+
+        <div class="hero-body">
+          <div class="card-kicker-row">
+            <span class="card-kicker">À la Une · {{ featured.category }}</span>
+            <span class="reading-time">{{ featured.reading_time_min }} min</span>
+          </div>
+          <h1 class="hero-title">
+            {% if featured.links %}
+              <a href="{{ featured.links[0].url }}" target="_blank" rel="noopener noreferrer">
+                {{ featured.title }}
+              </a>
+            {% else %}
+              {{ featured.title }}
+            {% endif %}
+          </h1>
+          <p class="hero-summary">{{ featured.summary }}</p>
+
+          {% if featured.why_it_matters %}
+            <p class="why-box">
+              <strong>Pourquoi ça compte :</strong> {{ featured.why_it_matters }}
+            </p>
+          {% endif %}
+
+          <div class="card-footer">
+            <span class="source-name">{{ featured.source_name }}</span>
+            <div class="card-links">
+              {% for link in featured.links %}
+                <a href="{{ link.url }}" target="_blank" rel="noopener noreferrer" class="read-link">
+                  {{ link.label }} ↗
+                </a>
+              {% endfor %}
+            </div>
+          </div>
+        </div>
+      </article>
+    {% endif %}
+
+    {% if articles %}
+      <section class="articles-grid" aria-label="Sélection du jour">
+        {% for art in articles %}
+          <article class="story-card" data-tag="{{ art.tag }}">
+            <div class="story-media">
+              {% if art.image_url %}
+                <img src="{{ art.image_url }}" alt="{{ art.title }}" loading="lazy" referrerpolicy="no-referrer">
+              {% else %}
+                <div class="media-placeholder">{{ art.category }}</div>
+              {% endif %}
+              <span class="card-tag {{ tag_class(art.tag) }}">{{ art.tag }}</span>
+            </div>
+
+            <div class="story-body">
+              <div class="card-kicker-row">
+                <span class="card-kicker">{{ art.category }}</span>
+                <span class="reading-time">{{ art.reading_time_min }} min</span>
+              </div>
+
+              <h2 class="story-title">
+                {% if art.links %}
+                  <a href="{{ art.links[0].url }}" target="_blank" rel="noopener noreferrer">
+                    {{ art.title }}
+                  </a>
+                {% else %}
+                  {{ art.title }}
+                {% endif %}
+              </h2>
+
+              <p class="story-summary">{{ art.summary }}</p>
+
+              {% if art.why_it_matters %}
+                <p class="story-why">{{ art.why_it_matters }}</p>
+              {% endif %}
+
+              <div class="card-footer">
+                <span class="source-name">{{ art.source_name }}</span>
+                <div class="card-links">
+                  {% for link in art.links %}
+                    <a href="{{ link.url }}" target="_blank" rel="noopener noreferrer" class="read-link">
+                      {% if art.tag == "Vidéo" %}Regarder{% elif art.tag == "Podcast" %}Écouter{% else %}Lire{% endif %} ↗
+                    </a>
+                  {% endfor %}
+                </div>
+              </div>
+            </div>
+          </article>
+        {% endfor %}
+      </section>
+    {% endif %}
+  {% endif %}
+</main>
+
+<footer class="site-footer">
+  <div class="container footer-inner">
+    <div>
+      <strong>{{ app_name }}</strong>
+      {% if edition and edition.interests_used %}
+        <span class="meta-sep">•</span>
+        <span>Thèmes : {{ edition.interests_used | join(", ") }}</span>
+      {% endif %}
+    </div>
+    <div class="footer-right">
+      100 % stateless · Second cerveau sur Google Drive · Gemini IA
+    </div>
+  </div>
+</footer>
+{% endblock %}

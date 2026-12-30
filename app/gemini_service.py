@@ -1,0 +1,234 @@
+from __future__ import annotations
+
+import json
+import logging
+import re
+from datetime import datetime
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from google import genai
+from google.genai import types
+
+from app.config import Settings
+from app.models import (
+    Article,
+    ArticleLink,
+    CandidateItem,
+    Edition,
+    InterestProfile,
+    JournalConfig,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def _length_instruction(length: str) -> str:
+    if length == "court":
+        return "2 à 3 phrases percutantes (40 à 60 mots maximum)."
+    if length == "détaillé":
+        return "1 à 2 paragraphes riches et structurés (130 à 190 mots)."
+    return "1 paragraphe dense et agréable à lire (70 à 110 mots)."
+
+
+def _extract_json_block(text: str) -> dict[str, Any]:
+    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        cleaned = cleaned[start : end + 1]
+    return json.loads(cleaned)
+
+
+def _normalize_tag(raw: str) -> str:
+    low = (raw or "").strip().lower()
+    if "souvenir" in low or "saviez" in low or "froid" in low:
+        return "Souvenir / Le saviez-vous ?"
+    if "vid" in low or "youtube" in low:
+        return "Vidéo"
+    if "podcast" in low or "audio" in low:
+        return "Podcast"
+    return "Actualité"
+
+
+def _build_prompt(
+    config: JournalConfig,
+    interests: list[InterestProfile],
+    candidates: list[CandidateItem],
+    today_label: str,
+) -> str:
+    nb_news, nb_cold = config.news_cold_split
+
+    interests_summary = "\n\n".join(
+        f"### {p.title} (slug: {p.slug})\n"
+        f"- Mots-clés : {', '.join(p.keywords) if p.keywords else '(aucun)'}\n"
+        f"- Contexte : {p.context[:600] if p.context else '(libre)'}"
+        for p in interests
+    )
+
+    candidates_json = json.dumps(
+        [
+            {
+                "id": c.id,
+                "title": c.title,
+                "url": c.url,
+                "source_name": c.source_name,
+                "source_type": c.source_type,
+                "category": c.interest_title,
+                "published_at": c.published_at,
+                "excerpt": c.excerpt[:350],
+                "image_url": c.image_url,
+            }
+            for c in candidates[:60]
+        ],
+        ensure_ascii=False,
+        indent=2,
+    )
+
+    return f"""Tu es le rédacteur en chef de « {config.titre_journal} », un mini-journal web privé et ultra-personnalisé.
+Nous sommes le {today_label}.
+
+OBJECTIF :
+Construis l'édition du jour contenant EXACTEMENT {config.nb_articles} articles :
+- Environ {nb_news} contenus d'actualité / vidéos / podcasts sélectionnés parmi les candidats ci-dessous (privilégie la diversité des thèmes et des formats : Actualité, Vidéo, Podcast).
+- Environ {nb_cold} contenus « froids » (tag EXACT : "Souvenir / Le saviez-vous ?") : anecdotes culturelles vérifiables, rappels passionnants, liens avec un Top 100, histoire du sport/cinéma/musique/littérature/IA selon le second cerveau ci-dessous.
+
+STYLE ÉDITORIAL :
+- Style rédactionnel demandé : {config.style_redactionnel}
+- Longueur de chaque résumé : {_length_instruction(config.longueur_resumes)}
+- Langue : français soigné, inspiré de la presse magazine tech & culture moderne (Numerama, Wired).
+
+SECOND CERVEAU (centres d'intérêt de l'utilisateur) :
+{interests_summary}
+
+CANDIDATS COLLECTÉS (flux RSS, YouTube, podcasts, veille web) :
+{candidates_json}
+
+RÈGLES STRICTES :
+1. Pour les articles issus des candidats, conserve EXACTEMENT leur URL originale et leur `image_url` si fournie.
+2. Pour les contenus « froids » ("Souvenir / Le saviez-vous ?"), propose un sujet réellement passionnant et exact, et fournis si possible un lien fiable (ex: page Wikipedia française ou source de référence).
+3. Ne fabrique jamais de fausse actualité. Si la liste de candidats est trop petite, complète avec des contenus froids pertinents ou des sujets de fond intemporels.
+4. Élis exactement UN article avec `"is_featured": true` (la « Une » la plus forte et pertinente de l'édition).
+5. Attribue un score `relevance_score` entre 60 et 99 reflétant l'alignement avec le second cerveau.
+6. Réponds UNIQUEMENT avec un objet JSON valide suivant exactement ce schéma :
+
+{{
+  "editorial_note": "1 à 2 phrases d'édito chaleureux et incisif résumant l'édition du soir",
+  "articles": [
+    {{
+      "id": "art-1",
+      "title": "Titre accrocheur et clair",
+      "category": "Nom du thème (ex: Stade Toulousain)",
+      "tag": "Actualité | Souvenir / Le saviez-vous ? | Vidéo | Podcast",
+      "summary": "Résumé respectant la longueur et le style demandés.",
+      "why_it_matters": "Une phrase courte expliquant pourquoi ça intéresse le lecteur.",
+      "links": [
+        {{"label": "Nom de la source", "url": "https://..."}}
+      ],
+      "image_url": "https://... ou chaîne vide",
+      "source_name": "Nom de la source",
+      "published_at": "Date ou chaîne vide",
+      "relevance_score": 92,
+      "is_featured": true,
+      "reading_time_min": 2
+    }}
+  ]
+}}
+"""
+
+
+def generate_edition_with_gemini(
+    settings: Settings,
+    config: JournalConfig,
+    interests: list[InterestProfile],
+    candidates: list[CandidateItem],
+) -> Edition:
+    if not settings.gemini_configured:
+        raise RuntimeError("GEMINI_API_KEY manquante.")
+
+    tz = ZoneInfo(settings.timezone)
+    now = datetime.now(tz)
+    edition_date = now.strftime("%Y-%m-%d")
+    today_label = now.strftime("%d/%m/%Y à %H:%M")
+
+    client = genai.Client(api_key=settings.gemini_api_key)
+    prompt = _build_prompt(config, interests, candidates, today_label)
+
+    # First attempt: structured JSON response
+    response = client.models.generate_content(
+        model=settings.gemini_model,
+        contents=prompt,
+        config=types.GenerateContentConfig(
+            temperature=0.45,
+            response_mime_type="application/json",
+        ),
+    )
+
+    raw_text = response.text or ""
+    data = _extract_json_block(raw_text)
+
+    # Index candidates by URL to preserve verified image_url / published_at if Gemini drops them
+    cand_by_url = {c.url: c for c in candidates}
+
+    articles: list[Article] = []
+    for idx, item in enumerate(data.get("articles", [])[: config.nb_articles], start=1):
+        links = [
+            ArticleLink(label=str(lk.get("label") or "Source"), url=str(lk.get("url") or ""))
+            for lk in (item.get("links") or [])
+            if isinstance(lk, dict) and str(lk.get("url") or "").startswith(("http://", "https://"))
+        ]
+        first_url = links[0].url if links else ""
+        matched = cand_by_url.get(first_url)
+
+        image_url = str(item.get("image_url") or "").strip()
+        if not image_url and matched:
+            image_url = matched.image_url
+
+        published_at = str(item.get("published_at") or (matched.published_at if matched else "")).strip()
+        source_name = str(item.get("source_name") or (matched.source_name if matched else "Rédaction IA")).strip()
+
+        articles.append(
+            Article(
+                id=str(item.get("id") or f"art-{idx}"),
+                title=str(item.get("title") or "Sans titre").strip(),
+                category=str(item.get("category") or "Découverte").strip(),
+                tag=_normalize_tag(str(item.get("tag") or "Actualité")),  # type: ignore[arg-type]
+                summary=str(item.get("summary") or "").strip(),
+                why_it_matters=str(item.get("why_it_matters") or "").strip(),
+                links=links,
+                image_url=image_url,
+                source_name=source_name,
+                published_at=published_at,
+                relevance_score=max(0, min(100, int(item.get("relevance_score") or 80))),
+                is_featured=bool(item.get("is_featured", False)),
+                reading_time_min=max(1, min(30, int(item.get("reading_time_min") or 2))),
+            )
+        )
+
+    # Guarantee exactly one featured article
+    if articles and not any(a.is_featured for a in articles):
+        best = max(articles, key=lambda a: a.relevance_score)
+        best.is_featured = True
+    elif sum(1 for a in articles if a.is_featured) > 1:
+        kept = False
+        for a in articles:
+            if a.is_featured and not kept:
+                kept = True
+            else:
+                a.is_featured = False
+
+    return Edition(
+        edition_date=edition_date,
+        generated_at=now.isoformat(),
+        journal_title=config.titre_journal,
+        journal_subtitle=config.sous_titre,
+        editorial_note=str(data.get("editorial_note") or "").strip(),
+        style_used=config.style_redactionnel,
+        ratio_used=config.ratio_actualite_vs_froid,
+        sources_scanned=len(candidates),
+        interests_used=[p.title for p in interests],
+        articles=articles,
+    )
