@@ -87,12 +87,17 @@ def _as_list(value: Any) -> list[str]:
     return [part.strip() for part in str(value).split(",") if part.strip()]
 
 
-def parse_interest_markdown(filename: str, text: str) -> InterestProfile:
-    """Parse an /interets/*.md file into an InterestProfile."""
-    slug = re.sub(r"\.md$", "", filename, flags=re.IGNORECASE).strip()
+def parse_interest_markdown(
+    filename: str,
+    text: str,
+    category_prefix: str = "",
+) -> InterestProfile:
+    """Parse an /interets/*.md or exported Google Doc into an InterestProfile."""
+    text = text.lstrip("\ufeff")
+    slug = re.sub(r"\.(md|txt)$", "", filename, flags=re.IGNORECASE).strip()
     fm, body = _extract_frontmatter(text)
 
-    # Title: frontmatter -> first H1 -> prettified slug
+    # Title: frontmatter -> first H1 -> filename (without extension)
     title = str(fm.get("titre") or fm.get("title") or "").strip()
     if not title:
         for line in body.splitlines():
@@ -100,7 +105,8 @@ def parse_interest_markdown(filename: str, text: str) -> InterestProfile:
                 title = line.strip()[2:].strip()
                 break
     if not title:
-        title = slug.replace("-", " ").replace("_", " ").title()
+        title = slug.replace("-", " ").replace("_", " ").strip()
+    display_title = f"{category_prefix} / {title}" if category_prefix else title
 
     keywords: list[str] = []
     keywords.extend(_as_list(fm.get("mots_cles") or fm.get("mots-cles") or fm.get("keywords")))
@@ -167,10 +173,15 @@ def parse_interest_markdown(filename: str, text: str) -> InterestProfile:
                 out.append(item)
         return out
 
+    dedup_keywords = _dedup(keywords)
+    # Google Docs without a "Mots-clés" section still get their title as discovery keyword
+    if not dedup_keywords and title:
+        dedup_keywords = [title]
+
     return InterestProfile(
         slug=slug,
-        title=title,
-        keywords=_dedup(keywords),
+        title=display_title,
+        keywords=dedup_keywords,
         context="\n".join(context_lines).strip()[:2000],
         rss_urls=_dedup(rss_urls),
         youtube_urls=_dedup(youtube_urls),

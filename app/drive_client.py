@@ -133,7 +133,8 @@ class DriveClient:
         done = False
         while not done:
             _, done = downloader.next_chunk()
-        return buf.getvalue().decode("utf-8", errors="replace")
+        # Google Docs text/plain exports often prepend a UTF-8 BOM
+        return buf.getvalue().decode("utf-8-sig", errors="replace")
 
     def _upsert_json_file(self, folder_id: str, filename: str, payload: dict[str, Any]) -> str:
         raw = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
@@ -160,33 +161,84 @@ class DriveClient:
     # --- Public domain methods ---
 
     def read_config(self) -> JournalConfig:
-        file_meta = self._find_child(self.root_folder_id, "config.md")
+        file_meta = (
+            self._find_child(self.root_folder_id, "config.md")
+            or self._find_child(self.root_folder_id, "config")
+            or self._find_child(self.root_folder_id, "Config")
+        )
         if not file_meta:
-            logger.warning("config.md introuvable dans Drive — utilisation des réglages par défaut.")
+            logger.warning("config.md / config introuvable dans Drive — utilisation des réglages par défaut.")
             return JournalConfig()
         content = self._download_text(file_meta["id"], file_meta.get("mimeType"))
         return parse_config_markdown(content)
 
-    def read_interests(self) -> list[InterestProfile]:
-        folder = self._find_child(self.root_folder_id, "interets", FOLDER_MIME)
-        if not folder:
-            logger.warning("Dossier /interets/ introuvable dans Drive.")
+    def _collect_interest_files_recursive(
+        self,
+        folder_id: str,
+        path_prefix: str = "",
+        depth: int = 0,
+        max_depth: int = 5,
+        skip_root_names: set[str] | None = None,
+    ) -> list[tuple[str, dict[str, Any]]]:
+        """Recursively collect Markdown, text, and Google Docs files across subfolders."""
+        if depth > max_depth:
             return []
-        files = self._list_children(folder["id"])
+        collected: list[tuple[str, dict[str, Any]]] = []
+        children = self._list_children(folder_id)
+        for item in sorted(children, key=lambda x: x["name"].lower()):
+            name = item["name"]
+            low = name.lower()
+            mime = item.get("mimeType", "")
+            if skip_root_names and depth == 0 and low in skip_root_names:
+                continue
+            if mime == FOLDER_MIME:
+                sub_prefix = f"{path_prefix} / {name}" if path_prefix else name
+                collected.extend(
+                    self._collect_interest_files_recursive(
+                        item["id"],
+                        path_prefix=sub_prefix,
+                        depth=depth + 1,
+                        max_depth=max_depth,
+                    )
+                )
+            elif (
+                low.endswith(".md")
+                or low.endswith(".txt")
+                or mime == "application/vnd.google-apps.document"
+            ):
+                collected.append((path_prefix, item))
+        return collected
+
+    def read_interests(self) -> list[InterestProfile]:
+        # Priority: explicit GOOGLE_DRIVE_INTERESTS_FOLDER_ID > /interets/ subfolder > root folder directly
+        skip_names: set[str] = set()
+        if self.settings.google_drive_interests_folder_id:
+            start_folder_id = self.settings.google_drive_interests_folder_id
+        else:
+            interets_folder = self._find_child(self.root_folder_id, "interets", FOLDER_MIME)
+            if interets_folder:
+                start_folder_id = interets_folder["id"]
+            else:
+                start_folder_id = self.root_folder_id
+                skip_names = {"archives", "config", "config.md"}
+
+        entries = self._collect_interest_files_recursive(
+            start_folder_id,
+            skip_root_names=skip_names,
+        )
         profiles: list[InterestProfile] = []
-        for f in sorted(files, key=lambda x: x["name"].lower()):
+        for path_prefix, f in entries:
             name = f["name"]
             mime = f.get("mimeType", "")
-            if mime == FOLDER_MIME:
-                continue
-            if not (name.lower().endswith(".md") or mime == "application/vnd.google-apps.document"):
-                continue
             try:
                 text = self._download_text(f["id"], mime)
-                if text.strip():
-                    profiles.append(parse_interest_markdown(name, text))
+                if not text.strip():
+                    continue
+                profile = parse_interest_markdown(name, text, category_prefix=path_prefix)
+                profiles.append(profile)
             except Exception as exc:
                 logger.exception("Impossible de lire %s : %s", name, exc)
+        logger.info("Second cerveau chargé : %d documents trouvés.", len(profiles))
         return profiles
 
     def list_archives(self) -> list[EditionMeta]:

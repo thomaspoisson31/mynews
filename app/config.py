@@ -31,6 +31,7 @@ class Settings(BaseModel):
 
     # Google Drive storage (stateless)
     google_drive_folder_id: str = ""
+    google_drive_interests_folder_id: str = ""
     google_service_account_json: str = ""
     google_refresh_token: str = ""
 
@@ -96,6 +97,7 @@ def get_settings() -> Settings:
         google_oauth_client_secret=os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", ""),
         allowed_emails=_parse_emails(allowed_raw),
         google_drive_folder_id=os.getenv("GOOGLE_DRIVE_FOLDER_ID", ""),
+        google_drive_interests_folder_id=os.getenv("GOOGLE_DRIVE_INTERESTS_FOLDER_ID", ""),
         google_service_account_json=os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON", ""),
         google_refresh_token=os.getenv("GOOGLE_REFRESH_TOKEN", ""),
         gemini_api_key=os.getenv("GEMINI_API_KEY", ""),
