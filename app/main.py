@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import secrets
 from datetime import datetime
@@ -309,19 +310,84 @@ async def api_get_edition(
     raise HTTPException(status_code=503, detail="Google Drive non configuré.")
 
 
-@app.post("/api/generate")
-async def api_generate(request: Request, settings: Settings = Depends(get_settings)):
-    """
-    Triggers generation of today's edition and saves it to Google Drive /archives/.
-    Authorized either by:
-    - CRON_SECRET header (`Authorization: Bearer <CRON_SECRET>` or `X-Cron-Secret: <CRON_SECRET>`)
-    - Authenticated whitelisted admin session (UI "Rafraîchir maintenant" button)
-    """
+# Transient in-memory state for background generation (zero disk persistence).
+# The generated edition itself is always persisted exclusively on Google Drive.
+_generation_state: dict[str, Any] = {
+    "status": "idle",  # idle | running | done | error
+    "step": "",
+    "started_at": "",
+    "finished_at": "",
+    "result": None,
+    "error": "",
+}
+_generation_task: asyncio.Task[None] | None = None
+
+
+def _is_authorized_for_generation(request: Request, settings: Settings) -> bool:
     is_cron = _is_valid_cron_request(request, settings)
     user = get_current_user(request, settings)
     is_admin = bool(user and not user.get("is_demo"))
+    return is_cron or is_admin
 
-    if not (is_cron or is_admin):
+
+async def _run_generation_background(settings: Settings) -> None:
+    _generation_state.update(
+        {
+            "status": "running",
+            "step": "Démarrage…",
+            "started_at": datetime.now(ZoneInfo(settings.timezone)).isoformat(),
+            "finished_at": "",
+            "result": None,
+            "error": "",
+        }
+    )
+
+    def _on_step(msg: str) -> None:
+        _generation_state["step"] = msg
+
+    try:
+        result = await run_generation_pipeline(settings, on_step=_on_step)
+        _generation_state.update(
+            {
+                "status": "done",
+                "step": "Terminé",
+                "finished_at": datetime.now(ZoneInfo(settings.timezone)).isoformat(),
+                "result": result,
+                "error": "",
+            }
+        )
+    except Exception as exc:
+        logger.exception("Échec de la génération en arrière-plan : %s", exc)
+        _generation_state.update(
+            {
+                "status": "error",
+                "step": "Erreur",
+                "finished_at": datetime.now(ZoneInfo(settings.timezone)).isoformat(),
+                "result": None,
+                "error": str(exc),
+            }
+        )
+
+
+@app.get("/api/generate/status")
+async def api_generate_status(request: Request, settings: Settings = Depends(get_settings)):
+    if not _is_authorized_for_generation(request, settings):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Non authentifié.",
+        )
+    return JSONResponse(content=_generation_state, status_code=200)
+
+
+@app.post("/api/generate")
+async def api_generate(request: Request, settings: Settings = Depends(get_settings)):
+    """
+    Triggers background generation of today's edition and saves it to Google Drive /archives/.
+    Returns HTTP 202 immediately so Render's proxy and cron-job.org never hit a 502/timeout.
+    """
+    global _generation_task
+
+    if not _is_authorized_for_generation(request, settings):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Accès refusé. Fournissez un CRON_SECRET valide ou connectez-vous.",
@@ -333,9 +399,22 @@ async def api_generate(request: Request, settings: Settings = Depends(get_settin
             detail="Google Drive ou Gemini API non configuré.",
         )
 
-    try:
-        result = await run_generation_pipeline(settings)
-        return JSONResponse(content=result, status_code=200)
-    except Exception as exc:
-        logger.exception("Échec de la génération : %s", exc)
-        raise HTTPException(status_code=500, detail=str(exc))
+    if _generation_task is not None and not _generation_task.done():
+        return JSONResponse(
+            content={
+                "status": "running",
+                "step": _generation_state.get("step", "Génération en cours…"),
+                "message": "Une génération est déjà en cours.",
+            },
+            status_code=202,
+        )
+
+    _generation_task = asyncio.create_task(_run_generation_background(settings))
+    return JSONResponse(
+        content={
+            "status": "started",
+            "step": "Démarrage…",
+            "message": "Génération lancée en arrière-plan.",
+        },
+        status_code=202,
+    )

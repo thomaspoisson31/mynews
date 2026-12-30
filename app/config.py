@@ -37,7 +37,7 @@ class Settings(BaseModel):
 
     # Gemini AI
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-flash-latest"
 
     # App behavior
     demo_mode: bool = False
@@ -101,7 +101,7 @@ def get_settings() -> Settings:
         google_service_account_json=os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON", ""),
         google_refresh_token=os.getenv("GOOGLE_REFRESH_TOKEN", ""),
         gemini_api_key=os.getenv("GEMINI_API_KEY", ""),
-        gemini_model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+        gemini_model=os.getenv("GEMINI_MODEL", "gemini-flash-latest"),
         demo_mode=_parse_bool(os.getenv("DEMO_MODE"), default=False),
         archive_retention_days=int(os.getenv("ARCHIVE_RETENTION_DAYS", "7")),
     )

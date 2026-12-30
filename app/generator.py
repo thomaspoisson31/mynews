@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from app.collectors import (
@@ -32,32 +33,54 @@ async def _enrich_missing_images(edition: Edition) -> None:
     await asyncio.gather(*(_resolve(a) for a in edition.articles), return_exceptions=True)
 
 
-async def run_generation_pipeline(settings: Settings) -> dict[str, Any]:
+async def run_generation_pipeline(
+    settings: Settings,
+    on_step: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
     """
-    Full stateless generation pipeline:
-    1. Read config.md and /interets/*.md from Google Drive
+    Full stateless generation pipeline (non-blocking: sync I/O runs in worker threads):
+    1. Read config and interests (Google Docs / .md / .txt, recursive) from Google Drive
     2. Collect candidates (RSS, YouTube, podcasts, keyword web discovery)
     3. Curate, score, summarize & add cold content via Gemini
     4. Enrich missing images (og:image / fallback)
     5. Save /archives/edition-YYYY-MM-DD.json to Drive & prune > 7 days
     """
-    drive = DriveClient(settings)
-    config = drive.read_config()
-    interests = drive.read_interests()
+    def _notify(msg: str) -> None:
+        logger.info("Pipeline : %s", msg)
+        if on_step:
+            on_step(msg)
+
+    _notify("Lecture de Google Drive…")
+    drive = await asyncio.to_thread(DriveClient, settings)
+    config = await asyncio.to_thread(drive.read_config)
+    interests = await asyncio.to_thread(drive.read_interests)
 
     if not interests:
         raise RuntimeError(
-            "Aucun fichier .md trouvé dans /interets/ sur Google Drive. "
-            "Ajoutez au moins un centre d'intérêt avant de générer l'édition."
+            "Aucun document (Google Doc, .md ou .txt) trouvé dans votre dossier Google Drive. "
+            "Vérifiez le partage du dossier avec le compte de service."
         )
 
+    _notify(f"Collecte des sources ({len(interests)} thèmes)…")
     candidates = await collect_all_candidates(interests, lang=config.langue)
-    edition = generate_edition_with_gemini(settings, config, interests, candidates)
+
+    _notify("Rédaction de l'édition par Gemini…")
+    edition = await asyncio.to_thread(
+        generate_edition_with_gemini,
+        settings,
+        config,
+        interests,
+        candidates,
+    )
+
+    _notify("Recherche des illustrations…")
     await _enrich_missing_images(edition)
 
-    storage = drive.save_edition_and_prune(
+    _notify("Sauvegarde dans /archives/ sur Google Drive…")
+    storage = await asyncio.to_thread(
+        drive.save_edition_and_prune,
         edition,
-        retention_days=settings.archive_retention_days,
+        settings.archive_retention_days,
     )
 
     return {

@@ -19,7 +19,7 @@ services:
       - key: CRON_SECRET
         generateValue: true
       - key: GEMINI_MODEL
-        value: gemini-2.5-flash
+        value: gemini-flash-latest
       - key: DEMO_MODE
         value: "false"
       - key: ARCHIVE_RETENTION_DAYS

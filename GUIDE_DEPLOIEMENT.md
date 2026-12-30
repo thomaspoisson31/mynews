@@ -52,7 +52,7 @@ Ce guide vous permet de déployer votre mini-journal **100 % stateless** sur le 
 
 1. Rendez-vous sur [Google AI Studio](https://aistudio.google.com/apikey).
 2. Cliquez sur **Create API key** et notez la clé (`GEMINI_API_KEY`).
-3. Le modèle par défaut est `gemini-2.5-flash` (rapide, excellent pour la synthèse structurée JSON et inclus dans l'offre gratuite généreuse de Google AI Studio). Vous pouvez le changer via `GEMINI_MODEL` si besoin.
+3. Le modèle par défaut est `gemini-flash-latest` (alias officiel qui pointe toujours vers le dernier modèle Flash disponible). Vous pouvez le changer à tout moment via la variable `GEMINI_MODEL`.
 
 ---
 

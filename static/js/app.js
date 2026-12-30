@@ -55,14 +55,42 @@
     });
   });
 
-  // Admin manual refresh button -> POST /api/generate
+  // Admin manual refresh button -> POST /api/generate (202 async) + poll /api/generate/status
+  async function waitForGeneration(label) {
+    const maxAttempts = 80; // ~4 minutes max
+    for (let i = 0; i < maxAttempts; i++) {
+      await new Promise((r) => window.setTimeout(r, 3000));
+      const resp = await fetch('/api/generate/status', {
+        headers: { 'Accept': 'application/json' },
+      });
+      if (!resp.ok) {
+        continue;
+      }
+      const state = await resp.json().catch(() => ({}));
+      if (state.status === 'running') {
+        if (state.step) {
+          if (label) label.textContent = state.step;
+          showToast(state.step, 5000);
+        }
+        continue;
+      }
+      if (state.status === 'done') {
+        return state.result || {};
+      }
+      if (state.status === 'error') {
+        throw new Error(state.error || 'Erreur pendant la génération.');
+      }
+    }
+    throw new Error('Délai dépassé : la génération prend trop de temps.');
+  }
+
   async function triggerRefresh(btn) {
     const spinner = btn.querySelector('.refresh-spinner');
     const label = btn.querySelector('.refresh-label');
     btn.disabled = true;
     if (spinner) spinner.hidden = false;
-    if (label) label.textContent = 'Génération...';
-    showToast('Génération de l\'édition en cours (20 à 60 s)...', 8000);
+    if (label) label.textContent = 'Lancement...';
+    showToast('Génération lancée en arrière-plan…', 6000);
 
     try {
       const resp = await fetch('/api/generate', {
@@ -73,12 +101,13 @@
       if (!resp.ok) {
         throw new Error(data.detail || `Erreur HTTP ${resp.status}`);
       }
-      showToast(`Nouvelle édition prête (${data.articles_count || '?'} articles) !`, 2500);
+      const result = resp.status === 202 ? await waitForGeneration(label) : data;
+      showToast(`Nouvelle édition prête (${result.articles_count || '?'} articles) !`, 2500);
       window.setTimeout(() => {
         window.location.href = '/';
       }, 900);
     } catch (err) {
-      showToast(`Échec : ${err.message}`, 6000);
+      showToast(`Échec : ${err.message}`, 7000);
       btn.disabled = false;
       if (spinner) spinner.hidden = true;
       if (label) label.textContent = '↻ Rafraîchir';
