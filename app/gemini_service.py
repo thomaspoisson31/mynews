@@ -195,7 +195,10 @@ def generate_edition_with_gemini(
     edition_date = now.strftime("%Y-%m-%d")
     today_label = now.strftime("%d/%m/%Y à %H:%M")
 
-    client = genai.Client(api_key=settings.gemini_api_key)
+    client = genai.Client(
+        api_key=settings.gemini_api_key,
+        http_options=types.HttpOptions(timeout=60_000),
+    )
     prompt = _build_prompt(config, interests, candidates, today_label)
     model_chain = _build_model_chain(settings.gemini_model)
 

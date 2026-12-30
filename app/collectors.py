@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import logging
 import re
+import time
 from html import unescape
 from typing import Any
 from urllib.parse import quote_plus, urljoin, urlparse
@@ -96,11 +97,21 @@ async def _resolve_youtube_handle_to_feed(client: httpx.AsyncClient, url: str) -
     try:
         resp = await client.get(url, follow_redirects=True)
         resp.raise_for_status()
-        m = re.search(r"channel_id=(UC[\w-]+)", resp.text)
-        if not m:
-            m = re.search(r'"externalId":"(UC[\w-]+)"', resp.text)
+        # Only inspect the first 500 KB to avoid high memory / slow regex on multi-MB YouTube HTML
+        snippet = resp.text[:500_000]
+        m = (
+            re.search(r'"externalId":"(UC[\w-]+)"', snippet)
+            or re.search(r'channel_id=(UC[\w-]+)', snippet)
+            or re.search(r'<meta itemprop="identifier" content="(UC[\w-]+)"', snippet)
+        )
         if m:
             return f"https://www.youtube.com/feeds/videos.xml?channel_id={m.group(1)}"
+        # Fallback: scan tail if metadata appeared late in the page
+        tail = resp.text[500_000:]
+        if tail:
+            m = re.search(r'"externalId":"(UC[\w-]+)"', tail) or re.search(r'channel_id=(UC[\w-]+)', tail)
+            if m:
+                return f"https://www.youtube.com/feeds/videos.xml?channel_id={m.group(1)}"
     except Exception as exc:
         logger.debug("Résolution chaîne YouTube échouée (%s): %s", url, exc)
     return None
@@ -188,48 +199,79 @@ async def collect_all_candidates(
     interests: list[InterestProfile],
     lang: str = "fr",
 ) -> list[CandidateItem]:
-    """Run hybrid collection concurrently across all Drive interest files."""
+    """Run hybrid collection concurrently with strict per-task and global deadlines."""
     if not interests:
         return []
 
+    t0 = time.monotonic()
     headers = {"User-Agent": USER_AGENT, "Accept": "application/rss+xml, application/xml, text/xml, */*"}
-    sem = asyncio.Semaphore(8)
+    sem = asyncio.Semaphore(5)
+
+    n_rss = sum(len(i.rss_urls) for i in interests)
+    n_yt = sum(len(i.youtube_urls) for i in interests)
+    n_pod = sum(len(i.podcast_urls) for i in interests)
+    logger.info(
+        "Collecte : démarrage (%d thèmes, %d RSS, %d YouTube, %d podcasts, %d découvertes web).",
+        len(interests),
+        n_rss,
+        n_yt,
+        n_pod,
+        len(interests),
+    )
+
+    seen_urls: set[str] = set()
+    candidates: list[CandidateItem] = []
+
+    def _add_items(items: list[CandidateItem]) -> None:
+        for item in items:
+            norm = item.url.split("#")[0].strip()
+            if norm not in seen_urls:
+                seen_urls.add(norm)
+                candidates.append(item)
 
     async def _bounded(coro):
         async with sem:
-            return await coro
+            try:
+                res = await asyncio.wait_for(coro, timeout=15.0)
+                if res:
+                    _add_items(res)
+            except Exception as exc:
+                logger.debug("Tâche collecte ignorée : %s", exc)
 
     async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=headers) as client:
         tasks = []
         for interest in interests:
             for url in interest.rss_urls:
-                tasks.append(_bounded(fetch_rss_candidates(client, url, interest, "Actualité", limit=5)))
+                tasks.append(asyncio.create_task(_bounded(fetch_rss_candidates(client, url, interest, "Actualité", limit=5))))
             for url in interest.podcast_urls:
-                tasks.append(_bounded(fetch_rss_candidates(client, url, interest, "Podcast", limit=4)))
+                tasks.append(asyncio.create_task(_bounded(fetch_rss_candidates(client, url, interest, "Podcast", limit=4))))
             for url in interest.youtube_urls:
                 async def _yt_task(u=url, prof=interest):
                     feed_url = await _resolve_youtube_handle_to_feed(client, u)
                     if not feed_url:
                         return []
                     return await fetch_rss_candidates(client, feed_url, prof, "Vidéo", limit=4)
-                tasks.append(_bounded(_yt_task()))
+                tasks.append(asyncio.create_task(_bounded(_yt_task())))
             # Autonomous open-web discovery via keywords
-            tasks.append(_bounded(discover_news_for_interest(client, interest, lang=lang, limit=5)))
+            tasks.append(asyncio.create_task(_bounded(discover_news_for_interest(client, interest, lang=lang, limit=5))))
 
-        results = await asyncio.gather(*tasks, return_exceptions=True)
+        # Hard global budget of 45 s so collection can never hang forever on Render
+        done, pending = await asyncio.wait(tasks, timeout=45.0)
+        if pending:
+            logger.warning(
+                "Collecte : budget de 45s atteint (%d terminées, %d annulées).",
+                len(done),
+                len(pending),
+            )
+            for p in pending:
+                p.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
 
-    seen_urls: set[str] = set()
-    candidates: list[CandidateItem] = []
-    for res in results:
-        if isinstance(res, Exception):
-            continue
-        for item in res:
-            norm = item.url.split("#")[0].strip()
-            if norm not in seen_urls:
-                seen_urls.add(norm)
-                candidates.append(item)
-
-    logger.info("Collecte terminée : %d candidats uniques trouvés.", len(candidates))
+    logger.info(
+        "Collecte terminée en %.1fs : %d candidats uniques trouvés.",
+        time.monotonic() - t0,
+        len(candidates),
+    )
     return candidates
 
 
