@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -140,6 +141,46 @@ RÈGLES STRICTES :
 """
 
 
+_FALLBACK_MODELS = [
+    "gemini-flash-latest",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-2.5-flash-lite",
+    "gemini-2.5-flash",
+]
+
+
+def _is_retryable_gemini_error(exc: Exception) -> bool:
+    msg = str(exc).upper()
+    return any(
+        token in msg
+        for token in (
+            "503",
+            "UNAVAILABLE",
+            "429",
+            "RESOURCE_EXHAUSTED",
+            "DEADLINE_EXCEEDED",
+            "504",
+            "500",
+            "INTERNAL",
+            "OVERLOADED",
+        )
+    )
+
+
+def _is_model_unavailable_error(exc: Exception) -> bool:
+    msg = str(exc).upper()
+    return any(token in msg for token in ("404", "NOT_FOUND", "NOT FOUND", "DEPRECATED", "NO LONGER AVAILABLE"))
+
+
+def _build_model_chain(primary: str) -> list[str]:
+    ordered: list[str] = []
+    for m in [primary.strip(), *_FALLBACK_MODELS]:
+        if m and m not in ordered:
+            ordered.append(m)
+    return ordered
+
+
 def generate_edition_with_gemini(
     settings: Settings,
     config: JournalConfig,
@@ -156,19 +197,98 @@ def generate_edition_with_gemini(
 
     client = genai.Client(api_key=settings.gemini_api_key)
     prompt = _build_prompt(config, interests, candidates, today_label)
+    model_chain = _build_model_chain(settings.gemini_model)
 
-    # First attempt: structured JSON response
-    response = client.models.generate_content(
-        model=settings.gemini_model,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            temperature=0.45,
-            response_mime_type="application/json",
-        ),
+    logger.info(
+        "Gemini : démarrage génération (modèle demandé='%s', chaîne=%s, "
+        "intérêts=%d, candidats=%d, taille_prompt=%d car.)",
+        settings.gemini_model,
+        model_chain,
+        len(interests),
+        len(candidates),
+        len(prompt),
     )
 
+    response = None
+    model_used = settings.gemini_model
+    errors: list[str] = []
+
+    for model_name in model_chain:
+        max_attempts = 2 if model_name == settings.gemini_model else 1
+        for attempt in range(1, max_attempts + 1):
+            t0 = time.monotonic()
+            logger.info(
+                "Gemini : appel modèle='%s' (tentative %d/%d)…",
+                model_name,
+                attempt,
+                max_attempts,
+            )
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        temperature=0.45,
+                        response_mime_type="application/json",
+                    ),
+                )
+                elapsed = time.monotonic() - t0
+                model_used = model_name
+                logger.info(
+                    "Gemini : succès avec modèle='%s' en %.2fs (réponse=%d car.)",
+                    model_name,
+                    elapsed,
+                    len(response.text or ""),
+                )
+                break
+            except Exception as exc:
+                elapsed = time.monotonic() - t0
+                err_summary = f"{model_name} (t{attempt}, {elapsed:.1f}s): {exc}"
+                errors.append(err_summary)
+                logger.warning("Gemini : échec %s", err_summary)
+
+                if _is_model_unavailable_error(exc):
+                    logger.warning(
+                        "Gemini : modèle '%s' introuvable/indisponible, passage au suivant.",
+                        model_name,
+                    )
+                    break
+                if _is_retryable_gemini_error(exc):
+                    if attempt < max_attempts:
+                        wait_s = 4 * attempt
+                        logger.info(
+                            "Gemini : erreur temporaire (503/429), nouvelle tentative dans %ds…",
+                            wait_s,
+                        )
+                        time.sleep(wait_s)
+                        continue
+                    logger.warning(
+                        "Gemini : modèle '%s' surchargé, tentative sur le modèle de secours suivant.",
+                        model_name,
+                    )
+                    break
+                # Non-retryable error (e.g. invalid API key, bad request)
+                raise RuntimeError(f"Erreur Gemini non récupérable ({model_name}) : {exc}") from exc
+        if response is not None:
+            break
+
+    if response is None:
+        detail = " | ".join(errors[-4:])
+        raise RuntimeError(f"Tous les modèles Gemini ont échoué : {detail}")
+
     raw_text = response.text or ""
-    data = _extract_json_block(raw_text)
+    if not raw_text.strip():
+        raise RuntimeError(f"Gemini ({model_used}) a renvoyé une réponse vide.")
+
+    try:
+        data = _extract_json_block(raw_text)
+    except json.JSONDecodeError as exc:
+        logger.error(
+            "Gemini (%s) : JSON invalide. Début de la réponse : %r",
+            model_used,
+            raw_text[:500],
+        )
+        raise RuntimeError(f"Réponse JSON invalide de Gemini ({model_used}) : {exc}") from exc
 
     # Index candidates by URL to preserve verified image_url / published_at if Gemini drops them
     cand_by_url = {c.url: c for c in candidates}

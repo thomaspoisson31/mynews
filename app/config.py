@@ -100,8 +100,8 @@ def get_settings() -> Settings:
         google_drive_interests_folder_id=os.getenv("GOOGLE_DRIVE_INTERESTS_FOLDER_ID", ""),
         google_service_account_json=os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON", ""),
         google_refresh_token=os.getenv("GOOGLE_REFRESH_TOKEN", ""),
-        gemini_api_key=os.getenv("GEMINI_API_KEY", ""),
-        gemini_model=os.getenv("GEMINI_MODEL", "gemini-flash-latest"),
+        gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip(),
+        gemini_model=(os.getenv("GEMINI_MODEL") or "gemini-flash-latest").strip(),
         demo_mode=_parse_bool(os.getenv("DEMO_MODE"), default=False),
         archive_retention_days=int(os.getenv("ARCHIVE_RETENTION_DAYS", "7")),
     )
