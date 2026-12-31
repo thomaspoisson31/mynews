@@ -90,8 +90,8 @@ def get_settings() -> Settings:
     return Settings(
         app_name=os.getenv("APP_NAME", "Mon Mini-Journal"),
         base_url=base_url,
-        session_secret=os.getenv("SESSION_SECRET", "dev-insecure-secret-change-me"),
-        cron_secret=os.getenv("CRON_SECRET", ""),
+        session_secret=os.getenv("SESSION_SECRET", "dev-insecure-secret-change-me").strip(),
+        cron_secret=os.getenv("CRON_SECRET", "").strip().strip('"').strip("'"),
         timezone=os.getenv("TZ", "Europe/Paris"),
         google_oauth_client_id=os.getenv("GOOGLE_OAUTH_CLIENT_ID", ""),
         google_oauth_client_secret=os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", ""),

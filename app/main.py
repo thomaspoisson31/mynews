@@ -88,19 +88,34 @@ app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="stat
 
 
 def _extract_cron_token(request: Request) -> str:
-    auth_header = request.headers.get("Authorization", "")
+    auth_header = request.headers.get("Authorization", "").strip()
     if auth_header.lower().startswith("bearer "):
-        return auth_header[7:].strip()
-    return request.headers.get("X-Cron-Secret", "").strip()
+        return auth_header[7:].strip().strip('"').strip("'")
+    header_token = request.headers.get("X-Cron-Secret", "").strip().strip('"').strip("'")
+    if header_token:
+        return header_token
+    return request.query_params.get("token", "").strip()
 
 
 def _is_valid_cron_request(request: Request, settings: Settings) -> bool:
     if not settings.cron_secret:
+        logger.warning("Cron auth : CRON_SECRET est vide côté serveur.")
         return False
     provided = _extract_cron_token(request)
     if not provided:
+        logger.warning(
+            "Cron auth : aucun jeton reçu (headers=%s).",
+            [k for k in request.headers.keys() if k.lower() in {"authorization", "x-cron-secret"}],
+        )
         return False
-    return secrets.compare_digest(provided, settings.cron_secret)
+    ok = secrets.compare_digest(provided, settings.cron_secret)
+    if not ok:
+        logger.warning(
+            "Cron auth : jeton invalide (longueur reçue=%d, attendue=%d).",
+            len(provided),
+            len(settings.cron_secret),
+        )
+    return ok
 
 
 @app.get("/health")
