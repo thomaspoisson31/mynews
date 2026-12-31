@@ -126,5 +126,8 @@ class Edition(BaseModel):
     style_used: str = ""
     ratio_used: str = ""
     sources_scanned: int = 0
+    generation_duration_s: float = 0.0
+    tokens_estimated: int = 0
+    model_used: str = ""
     interests_used: list[str] = Field(default_factory=list)
     articles: list[Article] = Field(default_factory=list)

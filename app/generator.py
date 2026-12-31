@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -50,6 +51,7 @@ async def run_generation_pipeline(
         if on_step:
             on_step(msg)
 
+    t_start = time.monotonic()
     _notify("Lecture de Google Drive…")
     drive = await asyncio.to_thread(DriveClient, settings)
     config = await asyncio.to_thread(drive.read_config)
@@ -76,6 +78,8 @@ async def run_generation_pipeline(
     _notify("Recherche des illustrations…")
     await _enrich_missing_images(edition)
 
+    edition.generation_duration_s = round(time.monotonic() - t_start, 1)
+
     _notify("Sauvegarde dans /archives/ sur Google Drive…")
     storage = await asyncio.to_thread(
         drive.save_edition_and_prune,
@@ -83,12 +87,16 @@ async def run_generation_pipeline(
         settings.archive_retention_days,
     )
 
+    total_duration = round(time.monotonic() - t_start, 1)
     return {
         "status": "ok",
         "edition_date": edition.edition_date,
         "generated_at": edition.generated_at,
         "articles_count": len(edition.articles),
         "candidates_scanned": len(candidates),
+        "duration_s": total_duration,
+        "tokens_estimated": edition.tokens_estimated,
+        "model_used": edition.model_used,
         "interests_used": edition.interests_used,
         "drive_file": storage["file_name"],
         "pruned_files": storage["pruned"],

@@ -59,6 +59,14 @@
           <span class="meta-sep">•</span>
           <span>{{ edition.sources_scanned }} sources analysées</span>
         {% endif %}
+        {% if edition.generation_duration_s %}
+          <span class="meta-sep">•</span>
+          <span>en {{ "%.0f"|format(edition.generation_duration_s) }} s</span>
+        {% endif %}
+        {% if edition.tokens_estimated %}
+          <span class="meta-sep">•</span>
+          <span title="Modèle : {{ edition.model_used or 'Gemini' }}">~{{ "{:,}".format(edition.tokens_estimated).replace(",", " ") }} tokens</span>
+        {% endif %}
       {% else %}
         <span>En attente de votre première édition</span>
       {% endif %}

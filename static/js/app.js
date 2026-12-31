@@ -102,10 +102,17 @@
         throw new Error(data.detail || `Erreur HTTP ${resp.status}`);
       }
       const result = resp.status === 202 ? await waitForGeneration(label) : data;
-      showToast(`Nouvelle édition prête (${result.articles_count || '?'} articles) !`, 2500);
+      const details = [`${result.articles_count || '?'} articles`];
+      if (result.duration_s) {
+        details.push(`${Math.round(result.duration_s)} s`);
+      }
+      if (result.tokens_estimated) {
+        details.push(`~${Number(result.tokens_estimated).toLocaleString('fr-FR')} tokens`);
+      }
+      showToast(`Nouvelle édition prête (${details.join(' · ')}) !`, 3500);
       window.setTimeout(() => {
         window.location.href = '/';
-      }, 900);
+      }, 1400);
     } catch (err) {
       showToast(`Échec : ${err.message}`, 7000);
       btn.disabled = false;

@@ -393,6 +393,26 @@ def generate_edition_with_gemini(
             else:
                 a.is_featured = False
 
+    # Use exact Gemini usage_metadata when returned; otherwise approximate ~4 chars/token
+    tokens_estimated = 0
+    usage = getattr(response, "usage_metadata", None)
+    if usage is not None:
+        total = getattr(usage, "total_token_count", None)
+        if total:
+            tokens_estimated = int(total)
+        else:
+            p_tok = int(getattr(usage, "prompt_token_count", 0) or 0)
+            c_tok = int(getattr(usage, "candidates_token_count", 0) or 0)
+            tokens_estimated = p_tok + c_tok
+    if tokens_estimated <= 0:
+        tokens_estimated = max(1, (len(prompt) + len(raw_text)) // 4)
+
+    logger.info(
+        "Gemini (%s) : tokens utilisés/estimés = %d",
+        model_used,
+        tokens_estimated,
+    )
+
     return Edition(
         edition_date=edition_date,
         generated_at=now.isoformat(),
@@ -402,6 +422,8 @@ def generate_edition_with_gemini(
         style_used=config.style_redactionnel,
         ratio_used=config.ratio_actualite_vs_froid,
         sources_scanned=len(candidates),
+        tokens_estimated=tokens_estimated,
+        model_used=model_used,
         interests_used=[p.title for p in interests],
         articles=articles,
     )
