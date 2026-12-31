@@ -19,28 +19,39 @@ class JournalConfig(BaseModel):
     sous_titre: str = "Votre édition quotidienne sur mesure"
     nb_articles: int = Field(default=10, ge=3, le=25)
     ratio_actualite_vs_froid: str = "70/30"
+    ratio_video_vs_web: str = "30/70"
     longueur_resumes: Literal["court", "moyen", "détaillé"] = "moyen"
     style_redactionnel: str = "journaliste tech & culture, ton posé, curieux et analytique"
     frequence_refresh: str = "tous les jours à 19h (Europe/Paris)"
     langue: str = "fr"
+    nb_items_par_categorie: dict[str, int] = Field(default_factory=dict)
+    formats_par_categorie: dict[str, str] = Field(default_factory=dict)
+
+    @staticmethod
+    def _split_ratio(ratio_str: str, total_items: int, default_first: float) -> tuple[int, int]:
+        try:
+            parts = ratio_str.replace("%", "").split("/")
+            first_pct = float(parts[0].strip())
+            second_pct = float(parts[1].strip())
+            total = first_pct + second_pct
+            if total <= 0:
+                raise ValueError("Invalid ratio sum")
+            nb_first = round(total_items * (first_pct / total))
+            nb_first = max(0, min(total_items, nb_first))
+            return nb_first, total_items - nb_first
+        except Exception:
+            nb_first = round(total_items * default_first)
+            return nb_first, total_items - nb_first
 
     @property
     def news_cold_split(self) -> tuple[int, int]:
-        """Return (nb_news, nb_cold) respecting ratio_actualite_vs_froid."""
-        try:
-            parts = self.ratio_actualite_vs_froid.replace("%", "").split("/")
-            news_pct = float(parts[0].strip())
-            cold_pct = float(parts[1].strip())
-            total = news_pct + cold_pct
-            if total <= 0:
-                raise ValueError("Invalid ratio sum")
-            nb_news = round(self.nb_articles * (news_pct / total))
-            nb_news = max(1, min(self.nb_articles - 1, nb_news)) if self.nb_articles >= 2 else self.nb_articles
-            nb_cold = self.nb_articles - nb_news
-            return nb_news, nb_cold
-        except Exception:
-            nb_news = max(1, round(self.nb_articles * 0.7))
-            return nb_news, self.nb_articles - nb_news
+        """Return (nb_hot_news, nb_evergreen_cold) respecting ratio_actualite_vs_froid."""
+        return self._split_ratio(self.ratio_actualite_vs_froid, self.nb_articles, 0.7)
+
+    @property
+    def video_web_split(self) -> tuple[int, int]:
+        """Return (nb_video, nb_web) across sourced items respecting ratio_video_vs_web."""
+        return self._split_ratio(self.ratio_video_vs_web, self.nb_articles, 0.3)
 
 
 class InterestProfile(BaseModel):
@@ -53,6 +64,8 @@ class InterestProfile(BaseModel):
     rss_urls: list[str] = Field(default_factory=list)
     youtube_urls: list[str] = Field(default_factory=list)
     podcast_urls: list[str] = Field(default_factory=list)
+    preferred_format: str = ""
+    nb_items: int | None = None
     raw_markdown: str = ""
 
 

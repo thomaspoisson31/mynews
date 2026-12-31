@@ -37,12 +37,49 @@ def _normalize_length(val: Any) -> str:
     return "moyen"
 
 
+def _parse_int_map(raw: Any) -> dict[str, int]:
+    out: dict[str, int] = {}
+    if isinstance(raw, dict):
+        for k, v in raw.items():
+            try:
+                out[str(k).strip()] = max(0, min(10, int(str(v).strip())))
+            except ValueError:
+                continue
+    elif isinstance(raw, str):
+        for pair in re.split(r"[,;]", raw):
+            if "=" in pair:
+                k, v = pair.split("=", 1)
+                try:
+                    out[k.strip()] = max(0, min(10, int(v.strip())))
+                except ValueError:
+                    continue
+    return out
+
+
+def _parse_str_map(raw: Any) -> dict[str, str]:
+    out: dict[str, str] = {}
+    if isinstance(raw, dict):
+        for k, v in raw.items():
+            ks, vs = str(k).strip(), str(v).strip()
+            if ks and vs:
+                out[ks] = vs
+    elif isinstance(raw, str):
+        for pair in re.split(r"[,;]", raw):
+            if "=" in pair:
+                k, v = pair.split("=", 1)
+                ks, vs = k.strip(), v.strip()
+                if ks and vs:
+                    out[ks] = vs
+    return out
+
+
 def parse_config_markdown(text: str) -> JournalConfig:
-    """Parse /config.md supporting YAML frontmatter and/or simple key: value lines."""
+    """Parse /config.md (or Google Doc 'config') supporting YAML frontmatter and plain key: value."""
+    text = text.lstrip("\ufeff")
     fm, body = _extract_frontmatter(text)
     merged: dict[str, Any] = {}
 
-    # Also allow plain Markdown key: value lines in body
+    # Also allow plain Markdown / Google Docs key: value lines in body
     for line in body.splitlines():
         if line.strip().startswith("#"):
             continue
@@ -67,6 +104,10 @@ def parse_config_markdown(text: str) -> JournalConfig:
             pass
     if "ratio_actualite_vs_froid" in merged:
         kwargs["ratio_actualite_vs_froid"] = str(merged["ratio_actualite_vs_froid"])
+    elif "focus_actu_chaude_vs_fond" in merged:
+        kwargs["ratio_actualite_vs_froid"] = str(merged["focus_actu_chaude_vs_fond"])
+    if "ratio_video_vs_web" in merged:
+        kwargs["ratio_video_vs_web"] = str(merged["ratio_video_vs_web"])
     if "longueur_resumes" in merged:
         kwargs["longueur_resumes"] = _normalize_length(merged["longueur_resumes"])
     if "style_redactionnel" in merged:
@@ -75,6 +116,10 @@ def parse_config_markdown(text: str) -> JournalConfig:
         kwargs["frequence_refresh"] = str(merged["frequence_refresh"])
     if "langue" in merged:
         kwargs["langue"] = str(merged["langue"])
+    if "nb_items_par_categorie" in merged:
+        kwargs["nb_items_par_categorie"] = _parse_int_map(merged["nb_items_par_categorie"])
+    if "formats_par_categorie" in merged:
+        kwargs["formats_par_categorie"] = _parse_str_map(merged["formats_par_categorie"])
 
     return JournalConfig(**kwargs)
 
@@ -114,8 +159,16 @@ def parse_interest_markdown(
     rss_urls: list[str] = _as_list(fm.get("rss") or fm.get("flux_rss"))
     youtube_urls: list[str] = _as_list(fm.get("youtube") or fm.get("chaines_youtube"))
     podcast_urls: list[str] = _as_list(fm.get("podcasts") or fm.get("podcast"))
+    preferred_format: str = str(fm.get("format_prefere") or fm.get("format") or "").strip()
+    nb_items: int | None = None
+    raw_nb = fm.get("nb_items") or fm.get("nb_articles")
+    if raw_nb is not None:
+        try:
+            nb_items = max(0, min(10, int(str(raw_nb).strip().split()[0])))
+        except ValueError:
+            pass
 
-    # Parse Markdown sections to extract bullets for keywords & URLs
+    # Parse Markdown sections to extract bullets for keywords, URLs, and inline Google Doc settings
     current_section = ""
     context_lines: list[str] = []
 
@@ -123,6 +176,20 @@ def parse_interest_markdown(
         line = raw_line.strip()
         if not line:
             continue
+        # Allow inline directives inside plain Google Docs (no YAML frontmatter needed)
+        kv = _KEYVAL_RE.match(line)
+        if kv:
+            k_norm = kv.group(1).strip().lower().replace("-", "_")
+            v_norm = kv.group(2).strip().strip('"').strip("'")
+            if k_norm in {"format_prefere", "format"} and not preferred_format:
+                preferred_format = v_norm
+                continue
+            if k_norm in {"nb_items", "nb_articles"} and nb_items is None:
+                try:
+                    nb_items = max(0, min(10, int(v_norm.split()[0])))
+                    continue
+                except ValueError:
+                    pass
         if line.startswith("#"):
             heading = line.lstrip("#").strip().lower()
             if any(k in heading for k in ["mot-cl", "mots-cl", "mot cl", "mots cl", "keyword"]):
@@ -186,5 +253,7 @@ def parse_interest_markdown(
         rss_urls=_dedup(rss_urls),
         youtube_urls=_dedup(youtube_urls),
         podcast_urls=_dedup(podcast_urls),
+        preferred_format=preferred_format,
+        nb_items=nb_items,
         raw_markdown=text[:4000],
     )

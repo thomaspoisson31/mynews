@@ -55,6 +55,18 @@ def _normalize_tag(raw: str) -> str:
     return "Actualité"
 
 
+def _lookup_override(mapping: dict[str, Any], profile: InterestProfile) -> Any:
+    """Match category override by exact title, slug, or case-insensitive substring."""
+    if not mapping:
+        return None
+    targets = [profile.title.lower(), profile.slug.lower(), profile.title.split("/")[-1].strip().lower()]
+    for key, val in mapping.items():
+        kl = key.strip().lower()
+        if kl in targets or any(kl in t for t in targets):
+            return val
+    return None
+
+
 def _build_prompt(
     config: JournalConfig,
     interests: list[InterestProfile],
@@ -62,12 +74,46 @@ def _build_prompt(
     today_label: str,
 ) -> str:
     nb_news, nb_cold = config.news_cold_split
+    nb_video, nb_web = config.video_web_split
 
-    interests_summary = "\n\n".join(
-        f"### {p.title} (slug: {p.slug})\n"
-        f"- Mots-clés : {', '.join(p.keywords) if p.keywords else '(aucun)'}\n"
-        f"- Contexte : {p.context[:600] if p.context else '(libre)'}"
-        for p in interests
+    interest_blocks: list[str] = []
+    category_rules: list[str] = []
+
+    for p in interests:
+        cat_nb = _lookup_override(config.nb_items_par_categorie, p)
+        if cat_nb is None:
+            cat_nb = p.nb_items
+        cat_fmt = _lookup_override(config.formats_par_categorie, p) or p.preferred_format
+
+        prefs: list[str] = []
+        if cat_nb is not None:
+            prefs.append(f"nombre d'items souhaité : {cat_nb}")
+        if cat_fmt:
+            prefs.append(f"format préféré : {cat_fmt}")
+
+        pref_line = f"\n- Préférences éditoriales : {' | '.join(prefs)}" if prefs else ""
+        if prefs:
+            category_rules.append(f"- **{p.title}** : {', '.join(prefs)}")
+
+        interest_blocks.append(
+            f"### {p.title} (slug: {p.slug})\n"
+            f"- Mots-clés : {', '.join(p.keywords) if p.keywords else '(aucun)'}\n"
+            f"- Contexte : {p.context[:600] if p.context else '(libre)'}"
+            f"{pref_line}"
+        )
+
+    interests_summary = "\n\n".join(interest_blocks)
+    category_rules_text = (
+        "\nCONSIGNES SPÉCIFIQUES PAR CATÉGORIE (prioritaires) :\n"
+        + "\n".join(category_rules)
+        + "\n"
+        "Rappel des formats préférés :\n"
+        "- `vidéo` : privilégie les candidats YouTube (tag `Vidéo`).\n"
+        "- `résumé texte` : propose un résumé autonome et riche (la lecture suffit sans cliquer).\n"
+        "- `lien site` : résumé concis orienté vers la découverte et le clic sur le lien source web.\n"
+        "- `podcast` : privilégie les épisodes audio (tag `Podcast`).\n"
+        if category_rules
+        else ""
     )
 
     candidates_json = json.dumps(
@@ -92,11 +138,15 @@ def _build_prompt(
     return f"""Tu es le rédacteur en chef de « {config.titre_journal} », un mini-journal web privé et ultra-personnalisé.
 Nous sommes le {today_label}.
 
-OBJECTIF :
-Construis l'édition du jour contenant EXACTEMENT {config.nb_articles} articles :
-- Environ {nb_news} contenus d'actualité / vidéos / podcasts sélectionnés parmi les candidats ci-dessous (privilégie la diversité des thèmes et des formats : Actualité, Vidéo, Podcast).
-- Environ {nb_cold} contenus « froids » (tag EXACT : "Souvenir / Le saviez-vous ?") : anecdotes culturelles vérifiables, rappels passionnants, liens avec un Top 100, histoire du sport/cinéma/musique/littérature/IA selon le second cerveau ci-dessous.
-
+OBJECTIF & ÉQUILIBRES ÉDITORIAUX :
+Construis l'édition du jour contenant EXACTEMENT {config.nb_articles} articles en respectant au plus près ces équilibres :
+1. **Actualités « chaudes » vs contenus de fond / génériques** (ratio `{config.ratio_actualite_vs_froid}`) :
+   - Environ **{nb_news}** contenus d'actualité récente (tag `Actualité`, `Vidéo` ou `Podcast`).
+   - Environ **{nb_cold}** contenus génériques / de fond (tag EXACT : `"Souvenir / Le saviez-vous ?"` : entretiens intemporels, reportages de fond, rappels Top 100, anecdotes culturelles vérifiables).
+2. **Ratio Vidéo vs Pages web** (ratio `{config.ratio_video_vs_web}`) :
+   - Environ **{nb_video}** contenus vidéo (YouTube, tag `Vidéo`) si disponibles dans les candidats.
+   - Environ **{nb_web}** contenus issus de pages web / articles / podcasts (tags `Actualité`, `Podcast` ou `Souvenir / Le saviez-vous ?`).
+{category_rules_text}
 STYLE ÉDITORIAL :
 - Style rédactionnel demandé : {config.style_redactionnel}
 - Longueur de chaque résumé : {_length_instruction(config.longueur_resumes)}
@@ -111,7 +161,7 @@ CANDIDATS COLLECTÉS (flux RSS, YouTube, podcasts, veille web) :
 RÈGLES STRICTES :
 1. Pour les articles issus des candidats, conserve EXACTEMENT leur URL originale et leur `image_url` si fournie.
 2. Pour les contenus « froids » ("Souvenir / Le saviez-vous ?"), propose un sujet réellement passionnant et exact, et fournis si possible un lien fiable (ex: page Wikipedia française ou source de référence).
-3. Ne fabrique jamais de fausse actualité. Si la liste de candidats est trop petite, complète avec des contenus froids pertinents ou des sujets de fond intemporels.
+3. Ne fabrique jamais de fausse actualité. Si la liste de candidats est trop petite ou manque de vidéos pour atteindre le ratio exact, approche-toi au mieux sans inventer de lien.
 4. Élis exactement UN article avec `"is_featured": true` (la « Une » la plus forte et pertinente de l'édition).
 5. Attribue un score `relevance_score` entre 60 et 99 reflétant l'alignement avec le second cerveau.
 6. Réponds UNIQUEMENT avec un objet JSON valide suivant exactement ce schéma :
