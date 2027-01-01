@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from google import genai
 from google.genai import types
+from pydantic import BaseModel, Field
 
 from app.config import Settings
 from app.models import (
@@ -32,6 +33,32 @@ def _length_instruction(length: str) -> str:
     return "1 paragraphe dense et agréable à lire (70 à 110 mots)."
 
 
+class _GeminiLinkPayload(BaseModel):
+    label: str
+    url: str
+
+
+class _GeminiArticlePayload(BaseModel):
+    id: str
+    title: str
+    category: str
+    tag: str
+    summary: str
+    why_it_matters: str = ""
+    links: list[_GeminiLinkPayload] = Field(default_factory=list)
+    image_url: str = ""
+    source_name: str = ""
+    published_at: str = ""
+    relevance_score: int = 80
+    is_featured: bool = False
+    reading_time_min: int = 2
+
+
+class _GeminiEditionPayload(BaseModel):
+    editorial_note: str = ""
+    articles: list[_GeminiArticlePayload] = Field(default_factory=list)
+
+
 def _extract_json_block(text: str) -> dict[str, Any]:
     cleaned = text.strip()
     if cleaned.startswith("```"):
@@ -41,7 +68,12 @@ def _extract_json_block(text: str) -> dict[str, Any]:
     end = cleaned.rfind("}")
     if start != -1 and end != -1 and end > start:
         cleaned = cleaned[start : end + 1]
-    return json.loads(cleaned)
+    try:
+        return json.loads(cleaned, strict=False)
+    except json.JSONDecodeError:
+        # Repair common LLM glitch: trailing commas before } or ]
+        repaired = re.sub(r",\s*([}\]])", r"\1", cleaned)
+        return json.loads(repaired, strict=False)
 
 
 def _normalize_tag(raw: str) -> str:
@@ -263,6 +295,8 @@ def generate_edition_with_gemini(
     )
 
     response = None
+    data: dict[str, Any] | None = None
+    raw_text = ""
     model_used = settings.gemini_model
     errors: list[str] = []
 
@@ -283,15 +317,21 @@ def generate_edition_with_gemini(
                     config=types.GenerateContentConfig(
                         temperature=0.45,
                         response_mime_type="application/json",
+                        response_schema=_GeminiEditionPayload,
                     ),
                 )
                 elapsed = time.monotonic() - t0
+                raw_text = response.text or ""
+                if not raw_text.strip():
+                    raise ValueError(f"Réponse vide de {model_name}")
+                # Parse & validate JSON INSIDE the loop so malformed JSON falls back to the next model
+                data = _extract_json_block(raw_text)
                 model_used = model_name
                 logger.info(
                     "Gemini : succès avec modèle='%s' en %.2fs (réponse=%d car.)",
                     model_name,
                     elapsed,
-                    len(response.text or ""),
+                    len(raw_text),
                 )
                 break
             except Exception as exc:
@@ -299,7 +339,16 @@ def generate_edition_with_gemini(
                 err_summary = f"{model_name} (t{attempt}, {elapsed:.1f}s): {exc}"
                 errors.append(err_summary)
                 logger.warning("Gemini : échec %s", err_summary)
+                response = None
+                data = None
 
+                # Malformed JSON or empty output -> try next model immediately
+                if isinstance(exc, (json.JSONDecodeError, ValueError)):
+                    logger.warning(
+                        "Gemini : réponse invalide/vide sur '%s', passage au modèle suivant.",
+                        model_name,
+                    )
+                    break
                 if _is_model_unavailable_error(exc):
                     logger.warning(
                         "Gemini : modèle '%s' introuvable/indisponible, passage au suivant.",
@@ -322,26 +371,12 @@ def generate_edition_with_gemini(
                     break
                 # Non-retryable error (e.g. invalid API key, bad request)
                 raise RuntimeError(f"Erreur Gemini non récupérable ({model_name}) : {exc}") from exc
-        if response is not None:
+        if data is not None:
             break
 
-    if response is None:
+    if response is None or data is None:
         detail = " | ".join(errors[-4:])
         raise RuntimeError(f"Tous les modèles Gemini ont échoué : {detail}")
-
-    raw_text = response.text or ""
-    if not raw_text.strip():
-        raise RuntimeError(f"Gemini ({model_used}) a renvoyé une réponse vide.")
-
-    try:
-        data = _extract_json_block(raw_text)
-    except json.JSONDecodeError as exc:
-        logger.error(
-            "Gemini (%s) : JSON invalide. Début de la réponse : %r",
-            model_used,
-            raw_text[:500],
-        )
-        raise RuntimeError(f"Réponse JSON invalide de Gemini ({model_used}) : {exc}") from exc
 
     # Index candidates by URL to preserve verified image_url / published_at if Gemini drops them
     cand_by_url = {c.url: c for c in candidates}
