@@ -99,14 +99,63 @@ def _lookup_override(mapping: dict[str, Any], profile: InterestProfile) -> Any:
     return None
 
 
+_DEFAULT_EDITOR_CHARTER = """RÔLE : Rédacteur en chef exigeant d'un magazine quotidien privé (esprit Numerama / Wired / Courrier International).
+
+1. RÈGLE D'OR : ZÉRO RÉPÉTITION (mémoire éditoriale sur 7 jours)
+- Ne republie JAMAIS un article, une vidéo, un podcast ou un sujet « froid » dont l'URL, le titre ou l'angle principal est déjà apparu dans les éditions des 7 derniers jours (fournies en contexte).
+- La « Une » doit obligatoirement mettre en avant un thème différent de la Une de la veille (sauf événement majeur véritablement nouveau avec une information inédite).
+- Une même anecdote culturelle (« Le saviez-vous ? ») ne doit pas être recyclée sur la période archivée.
+
+2. ÉQUILIBRE & DIVERSITÉ DE L'ÉDITION
+- Alterne les registres : une édition réussie ne se contente pas d'empiler des actus tech ou sport. Fais dialoguer l'actualité immédiate, la culture de fond, la vidéo et le podcast.
+- Privilégie la fraîcheur et l'angle inédit : entre deux articles sur un même événement, retiens celui qui apporte le plus d'analyse ou de mise en perspective plutôt qu'une simple dépêche.
+- Respecte les quotas demandés (ratio actu chaude / fond, ratio vidéo / web, nombre d'items et format préféré par catégorie) comme un vrai chemin de fer éditorial.
+
+3. EXIGENCE D'ÉCRITURE & TITRAGE
+- Titres informatifs, précis et vivants (pas de piège à clic, pas de formulations génériques type « tout savoir sur… » ou « un tournant majeur »).
+- Résumés incarnés, clairs et fluides : va droit à l'essentiel (faits clés, contexte, enjeu), évite les répétitions de formules entre cartes et les clichés IA (« force est de constater », « à l'ère de », « bouleverse le paysage »).
+- Champ « Pourquoi ça compte » : apporte un vrai lien personnel avec le second cerveau du lecteur (pas une paraphrase du titre).
+- Édito du jour : 2 phrases maximum qui tissent un fil rouge malin entre 2 ou 3 sujets marquants du numéro (sans lister platement le sommaire).
+
+4. RIGUEUR FACTUELLE & SOURCES
+- Ne réinvente jamais un fait, un chiffre ou une URL.
+- Pour les contenus « froids » (Le saviez-vous ?, entretiens intemporels, rappels Top 100), choisis un angle précis, surprenant et vérifiable (date, anecdote concrète, coulisse de création).
+- Évite d'ouvrir la Une avec un sujet trop large ou vague : choisis l'histoire la plus mémorable et spécifique de la journée."""
+
+
+def _build_memory_section(recent_editions: list[Edition] | None) -> str:
+    if not recent_editions:
+        return ""
+
+    last_featured = ""
+    past_titles: list[str] = []
+    for idx, ed in enumerate(recent_editions[:7]):
+        for art in ed.articles:
+            if idx == 0 and art.is_featured and not last_featured:
+                last_featured = f"[{art.category}] {art.title} ({ed.edition_date})"
+            past_titles.append(f"- ({ed.edition_date}) [{art.category}] {art.title}")
+
+    lines: list[str] = ["\nMÉMOIRE ÉDITORIALE (7 DERNIERS JOURS — À NE PAS RÉPÉTER) :"]
+    if last_featured:
+        lines.append(f"- Dernière « Une » (thème à éviter pour la Une aujourd'hui) : {last_featured}")
+    if past_titles:
+        lines.append("- Sujets / titres déjà publiés récemment :")
+        lines.extend(past_titles[:55])
+    lines.append("")
+    return "\n".join(lines)
+
+
 def _build_prompt(
     config: JournalConfig,
     interests: list[InterestProfile],
     candidates: list[CandidateItem],
     today_label: str,
+    recent_editions: list[Edition] | None = None,
 ) -> str:
     nb_news, nb_cold = config.news_cold_split
     nb_video, nb_web = config.video_web_split
+    charter = (config.charte_editoriale or "").strip() or _DEFAULT_EDITOR_CHARTER
+    memory_section = _build_memory_section(recent_editions)
 
     interest_blocks: list[str] = []
     category_rules: list[str] = []
@@ -170,6 +219,9 @@ def _build_prompt(
     return f"""Tu es le rédacteur en chef de « {config.titre_journal} », un mini-journal web privé et ultra-personnalisé.
 Nous sommes le {today_label}.
 
+CHARTE DU RÉDACTEUR EN CHEF :
+{charter}
+{memory_section}
 OBJECTIF & ÉQUILIBRES ÉDITORIAUX :
 Construis l'édition du jour contenant EXACTEMENT {config.nb_articles} articles en respectant au plus près ces équilibres :
 1. **Actualités « chaudes » vs contenus de fond / génériques** (ratio `{config.ratio_actualite_vs_froid}`) :
@@ -268,6 +320,7 @@ def generate_edition_with_gemini(
     config: JournalConfig,
     interests: list[InterestProfile],
     candidates: list[CandidateItem],
+    recent_editions: list[Edition] | None = None,
 ) -> Edition:
     if not settings.gemini_configured:
         raise RuntimeError("GEMINI_API_KEY manquante.")
@@ -281,7 +334,7 @@ def generate_edition_with_gemini(
         api_key=settings.gemini_api_key,
         http_options=types.HttpOptions(timeout=60_000),
     )
-    prompt = _build_prompt(config, interests, candidates, today_label)
+    prompt = _build_prompt(config, interests, candidates, today_label, recent_editions=recent_editions)
     model_chain = _build_model_chain(settings.gemini_model)
 
     logger.info(

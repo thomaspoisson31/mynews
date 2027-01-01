@@ -281,6 +281,24 @@ class DriveClient:
         raw = self._download_text(file_meta["id"], file_meta.get("mimeType"))
         return Edition.model_validate_json(raw)
 
+    def read_recent_editions(self, limit: int = 7) -> list[Edition]:
+        """Load the most recent archived editions for 7-day anti-duplication memory."""
+        folder = self._find_child(self.root_folder_id, "archives", FOLDER_MIME)
+        if not folder:
+            return []
+        archives = self.list_archives()[:limit]
+        editions: list[Edition] = []
+        for meta in archives:
+            try:
+                file_meta = self._find_child(folder["id"], meta.file_name)
+                if not file_meta:
+                    continue
+                raw = self._download_text(file_meta["id"], file_meta.get("mimeType"))
+                editions.append(Edition.model_validate_json(raw))
+            except Exception as exc:
+                logger.warning("Impossible de charger l'archive %s pour mémoire éditoriale : %s", meta.file_name, exc)
+        return editions
+
     def save_edition_and_prune(self, edition: Edition, retention_days: int = 7) -> dict[str, Any]:
         folder_id = self._ensure_subfolder("archives")
         filename = f"edition-{edition.edition_date}.json"

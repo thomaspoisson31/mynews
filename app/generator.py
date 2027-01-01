@@ -10,6 +10,7 @@ from app.collectors import (
     collect_all_candidates,
     fallback_image_for_category,
     fetch_og_image,
+    is_generic_placeholder_image,
 )
 from app.config import Settings
 from app.drive_client import DriveClient
@@ -20,13 +21,18 @@ logger = logging.getLogger(__name__)
 
 
 async def _enrich_missing_images(edition: Edition) -> None:
-    """Fetch OpenGraph images for articles that lack a thumbnail, with royalty-free fallback."""
+    """Fetch OpenGraph images for missing or generic aggregator logos (e.g. Google News 'G')."""
     async def _resolve(article):
-        if article.image_url and article.image_url.startswith(("http://", "https://")):
+        if (
+            article.image_url
+            and article.image_url.startswith(("http://", "https://"))
+            and not is_generic_placeholder_image(article.image_url)
+        ):
             return
+        article.image_url = ""
         for link in article.links:
             og = await fetch_og_image(link.url)
-            if og:
+            if og and not is_generic_placeholder_image(og):
                 article.image_url = og
                 return
         article.image_url = fallback_image_for_category(article.category, article.id + article.title)
@@ -56,6 +62,7 @@ async def run_generation_pipeline(
     drive = await asyncio.to_thread(DriveClient, settings)
     config = await asyncio.to_thread(drive.read_config)
     interests = await asyncio.to_thread(drive.read_interests)
+    recent_editions = await asyncio.to_thread(drive.read_recent_editions, 7)
 
     if not interests:
         raise RuntimeError(
@@ -63,8 +70,27 @@ async def run_generation_pipeline(
             "Vérifiez le partage du dossier avec le compte de service."
         )
 
+    # Build normalized URL exclusion set from last 7 editions to prevent repeat articles
+    seen_urls: set[str] = set()
+    for ed in recent_editions:
+        for art in ed.articles:
+            for lk in art.links:
+                norm = lk.url.split("#")[0].strip().lower()
+                if norm:
+                    seen_urls.add(norm)
+
     _notify(f"Collecte des sources ({len(interests)} thèmes)…")
-    candidates = await collect_all_candidates(interests, lang=config.langue)
+    raw_candidates = await collect_all_candidates(interests, lang=config.langue)
+    candidates = [
+        c for c in raw_candidates
+        if c.url.split("#")[0].strip().lower() not in seen_urls
+    ]
+    skipped = len(raw_candidates) - len(candidates)
+    if skipped > 0:
+        logger.info("Anti-doublons : %d candidats déjà publiés sur 7 jours écartés.", skipped)
+    # Keep a safety fallback if filtering removed almost everything
+    if len(candidates) < 3 and raw_candidates:
+        candidates = raw_candidates
 
     _notify("Rédaction de l'édition par Gemini…")
     edition = await asyncio.to_thread(
@@ -73,6 +99,7 @@ async def run_generation_pipeline(
         config,
         interests,
         candidates,
+        recent_editions,
     )
 
     _notify("Recherche des illustrations…")

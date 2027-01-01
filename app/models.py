@@ -26,6 +26,7 @@ class JournalConfig(BaseModel):
     langue: str = "fr"
     nb_items_par_categorie: dict[str, int] = Field(default_factory=dict)
     formats_par_categorie: dict[str, str] = Field(default_factory=dict)
+    charte_editoriale: str = ""
 
     @staticmethod
     def _split_ratio(ratio_str: str, total_items: int, default_first: float) -> tuple[int, int]:

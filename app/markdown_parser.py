@@ -120,6 +120,27 @@ def parse_config_markdown(text: str) -> JournalConfig:
         kwargs["nb_items_par_categorie"] = _parse_int_map(merged["nb_items_par_categorie"])
     if "formats_par_categorie" in merged:
         kwargs["formats_par_categorie"] = _parse_str_map(merged["formats_par_categorie"])
+    if "charte_editoriale" in merged:
+        kwargs["charte_editoriale"] = str(merged["charte_editoriale"]).strip()
+
+    # Optional dedicated section "# Charte éditoriale" inside config.md / Google Doc 'config'
+    if not kwargs.get("charte_editoriale"):
+        charte_lines: list[str] = []
+        in_charte = False
+        for raw_line in body.splitlines():
+            stripped = raw_line.strip()
+            if stripped.startswith("#"):
+                heading = stripped.lstrip("#").strip().lower()
+                if "charte" in heading or "rédacteur en chef" in heading or "redacteur en chef" in heading:
+                    in_charte = True
+                    continue
+                if in_charte:
+                    break
+            elif in_charte:
+                charte_lines.append(raw_line)
+        charte_text = "\n".join(charte_lines).strip()
+        if charte_text:
+            kwargs["charte_editoriale"] = charte_text[:3000]
 
     return JournalConfig(**kwargs)
 

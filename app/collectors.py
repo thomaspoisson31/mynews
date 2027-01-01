@@ -308,6 +308,21 @@ async def fetch_og_image(url: str) -> str:
     return ""
 
 
+def is_generic_placeholder_image(url: str) -> bool:
+    """Detect generic aggregator logos (e.g. Google News blue 'G' icon) to replace them."""
+    if not url:
+        return True
+    low = url.lower()
+    generic_markers = (
+        "news.google.com",
+        "lh3.googleusercontent.com/j6_cofbogxhri9im864nl",
+        "gstatic.com/images/branding",
+        "googleusercontent.com/j6_cofbogxhri9im864nl",
+        "google.com/images/branding",
+    )
+    return any(m in low for m in generic_markers)
+
+
 def fallback_image_for_category(category: str, seed: str) -> str:
     """Return a clean, royalty-free Unsplash/Picsum fallback URL."""
     safe_seed = re.sub(r"[^a-zA-Z0-9]", "", seed)[:24] or "journal"
