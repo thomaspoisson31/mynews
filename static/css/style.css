@@ -715,6 +715,84 @@ html[data-theme="dark"] .theme-icon-dark { display: none; }
   display: none !important;
 }
 
+/* No-media editorial hero & inline tag */
+.hero-card--no-media {
+  grid-template-columns: 1fr;
+}
+
+.card-tag-inline {
+  display: inline-block;
+  padding: 0.14rem 0.5rem;
+  border-radius: 4px;
+  font-size: 0.66rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-right: 0.45rem;
+  vertical-align: middle;
+}
+
+/* Bookmark / À lire plus tard */
+.card-meta-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-shrink: 0;
+}
+
+.bookmark-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color 0.15s, background-color 0.15s, border-color 0.15s, transform 0.12s;
+}
+
+.bookmark-btn:hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--border);
+}
+
+.bookmark-btn.is-saved {
+  color: var(--accent);
+}
+
+.bookmark-btn:active {
+  transform: scale(0.92);
+}
+
+.bookmark-btn:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+.nav-bookmark-link {
+  text-decoration: none;
+}
+
+.nav-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  padding-inline: 0.35rem;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
 /* Responsive */
 @media (max-width: 1024px) {
   .articles-grid {

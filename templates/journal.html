@@ -35,6 +35,14 @@
         <span class="theme-icon-dark">☾</span>
       </button>
 
+      <a href="/bookmarks" class="btn-ghost nav-bookmark-link" title="Articles enregistrés à lire plus tard">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
+        </svg>
+        <span>À lire</span>
+        <span id="nav-bookmarks-count" class="nav-count" {% if not bookmarks_count %}hidden{% endif %}>{{ bookmarks_count }}</span>
+      </a>
+
       {% if can_refresh %}
         <button type="button" id="refresh-btn" class="btn-ghost" title="Générer une nouvelle édition maintenant">
           <span class="refresh-spinner" hidden></span>
@@ -101,6 +109,14 @@
         Votre mini-journal n'a pas encore généré sa première édition dans Google Drive
         (<code>/archives/</code>).
       </p>
+      <a href="/bookmarks" class="btn-ghost nav-bookmark-link" title="Articles enregistrés à lire plus tard">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
+        </svg>
+        <span>À lire</span>
+        <span id="nav-bookmarks-count" class="nav-count" {% if not bookmarks_count %}hidden{% endif %}>{{ bookmarks_count }}</span>
+      </a>
+
       {% if can_refresh %}
         <button type="button" id="refresh-btn-empty" class="btn btn-primary" data-trigger-refresh>
           Générer l'édition du jour maintenant
@@ -129,20 +145,52 @@
     {% endif %}
 
     {% if featured %}
-      <article class="hero-card" data-tag="{{ featured.tag }}">
-        <div class="hero-media">
-          {% if featured.image_url %}
-            <img src="{{ featured.image_url }}" alt="{{ featured.title }}" loading="eager" referrerpolicy="no-referrer">
-          {% else %}
-            <div class="media-placeholder">{{ featured.category }}</div>
-          {% endif %}
-          <span class="card-tag hero-tag-overlay {{ tag_class(featured.tag) }}">{{ featured.tag }}</span>
-        </div>
+      {% set feat_img = featured.image_url | clean_image %}
+      {% set feat_key = bookmark_key(featured, edition.edition_date) %}
+      {% set feat_saved = feat_key in bookmarked_keys %}
+      {% set feat_payload = {
+        "bookmark_key": feat_key,
+        "id": featured.id,
+        "title": featured.title,
+        "category": featured.category,
+        "tag": featured.tag,
+        "summary": featured.summary,
+        "why_it_matters": featured.why_it_matters,
+        "links": [{"label": lk.label, "url": lk.url} for lk in featured.links],
+        "image_url": feat_img,
+        "source_name": featured.source_name,
+        "edition_date": edition.edition_date,
+        "reading_time_min": featured.reading_time_min
+      } %}
+      <article class="hero-card{% if not feat_img %} hero-card--no-media{% endif %}" data-tag="{{ featured.tag }}">
+        {% if feat_img %}
+          <div class="hero-media">
+            <img src="{{ feat_img }}" alt="{{ featured.title }}" loading="eager" referrerpolicy="no-referrer">
+            <span class="card-tag hero-tag-overlay {{ tag_class(featured.tag) }}">{{ featured.tag }}</span>
+          </div>
+        {% endif %}
 
         <div class="hero-body">
           <div class="card-kicker-row">
-            <span class="card-kicker">À la Une · {{ featured.category }}</span>
-            <span class="reading-time">{{ featured.reading_time_min }} min</span>
+            <span class="card-kicker">
+              {% if not feat_img %}<span class="card-tag-inline {{ tag_class(featured.tag) }}">{{ featured.tag }}</span>{% endif %}
+              À la Une · {{ featured.category }}
+            </span>
+            <div class="card-meta-right">
+              <span class="reading-time">{{ featured.reading_time_min }} min</span>
+              <button
+                type="button"
+                class="bookmark-btn{% if feat_saved %} is-saved{% endif %}"
+                data-bookmark='{{ feat_payload | tojson | forceescape }}'
+                aria-pressed="{{ 'true' if feat_saved else 'false' }}"
+                title="{{ 'Retirer de À lire plus tard' if feat_saved else 'Ajouter à À lire plus tard' }}"
+                aria-label="{{ 'Retirer de À lire plus tard' if feat_saved else 'Ajouter à À lire plus tard' }}"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="{{ 'currentColor' if feat_saved else 'none' }}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
+                </svg>
+              </button>
+            </div>
           </div>
           <h1 class="hero-title">
             {% if featured.links %}
@@ -178,20 +226,52 @@
     {% if articles %}
       <section class="articles-grid" aria-label="Sélection du jour">
         {% for art in articles %}
+          {% set art_img = art.image_url | clean_image %}
+          {% set art_key = bookmark_key(art, edition.edition_date) %}
+          {% set art_saved = art_key in bookmarked_keys %}
+          {% set art_payload = {
+            "bookmark_key": art_key,
+            "id": art.id,
+            "title": art.title,
+            "category": art.category,
+            "tag": art.tag,
+            "summary": art.summary,
+            "why_it_matters": art.why_it_matters,
+            "links": [{"label": lk.label, "url": lk.url} for lk in art.links],
+            "image_url": art_img,
+            "source_name": art.source_name,
+            "edition_date": edition.edition_date,
+            "reading_time_min": art.reading_time_min
+          } %}
           <article class="story-card" data-tag="{{ art.tag }}">
-            <div class="story-media">
-              {% if art.image_url %}
-                <img src="{{ art.image_url }}" alt="{{ art.title }}" loading="lazy" referrerpolicy="no-referrer">
-              {% else %}
-                <div class="media-placeholder">{{ art.category }}</div>
-              {% endif %}
-              <span class="card-tag {{ tag_class(art.tag) }}">{{ art.tag }}</span>
-            </div>
+            {% if art_img %}
+              <div class="story-media">
+                <img src="{{ art_img }}" alt="{{ art.title }}" loading="lazy" referrerpolicy="no-referrer">
+                <span class="card-tag {{ tag_class(art.tag) }}">{{ art.tag }}</span>
+              </div>
+            {% endif %}
 
             <div class="story-body">
               <div class="card-kicker-row">
-                <span class="card-kicker">{{ art.category }}</span>
-                <span class="reading-time">{{ art.reading_time_min }} min</span>
+                <span class="card-kicker">
+                  {% if not art_img %}<span class="card-tag-inline {{ tag_class(art.tag) }}">{{ art.tag }}</span>{% endif %}
+                  {{ art.category }}
+                </span>
+                <div class="card-meta-right">
+                  <span class="reading-time">{{ art.reading_time_min }} min</span>
+                  <button
+                    type="button"
+                    class="bookmark-btn{% if art_saved %} is-saved{% endif %}"
+                    data-bookmark='{{ art_payload | tojson | forceescape }}'
+                    aria-pressed="{{ 'true' if art_saved else 'false' }}"
+                    title="{{ 'Retirer de À lire plus tard' if art_saved else 'Ajouter à À lire plus tard' }}"
+                    aria-label="{{ 'Retirer de À lire plus tard' if art_saved else 'Ajouter à À lire plus tard' }}"
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="{{ 'currentColor' if art_saved else 'none' }}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
+                    </svg>
+                  </button>
+                </div>
               </div>
 
               <h2 class="story-title">

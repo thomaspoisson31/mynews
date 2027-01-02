@@ -28,6 +28,7 @@ from app.auth import (  # noqa: E402
     sign_oauth_state,
     verify_oauth_state,
 )
+from app.collectors import is_generic_placeholder_image  # noqa: E402
 from app.config import Settings, get_settings  # noqa: E402
 from app.demo_data import get_demo_archives, get_demo_edition  # noqa: E402
 from app.drive_client import DriveClient  # noqa: E402
@@ -79,9 +80,34 @@ def format_fr_datetime(iso_str: str, tz_name: str = "Europe/Paris") -> str:
         return iso_str
 
 
+def clean_image_url(url: str | None) -> str:
+    """Filter out generic Google News / aggregator logo images even on archived editions."""
+    if not url or not str(url).startswith(("http://", "https://")):
+        return ""
+    if is_generic_placeholder_image(str(url)):
+        return ""
+    return str(url)
+
+
+def article_bookmark_key(article: Any, edition_date: str = "") -> str:
+    links = getattr(article, "links", None)
+    if links is None and isinstance(article, dict):
+        links = article.get("links") or []
+    if links:
+        first = links[0]
+        url = first.url if hasattr(first, "url") else first.get("url", "")
+        if url:
+            return url.split("#")[0].strip().lower()
+    art_id = getattr(article, "id", None) or (article.get("id", "") if isinstance(article, dict) else "")
+    title = getattr(article, "title", None) or (article.get("title", "") if isinstance(article, dict) else "")
+    return f"{edition_date}::{art_id}::{title[:40]}".lower()
+
+
 templates.env.filters["fr_date"] = format_fr_date
 templates.env.filters["fr_short"] = format_fr_short
 templates.env.filters["fr_datetime"] = format_fr_datetime
+templates.env.filters["clean_image"] = clean_image_url
+templates.env.globals["bookmark_key"] = article_bookmark_key
 
 app = FastAPI(title="Mon Mini-Journal", docs_url=None, redoc_url=None)
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
@@ -249,6 +275,7 @@ async def journal_home(
 
     edition = None
     archives = []
+    bookmarks: list[dict[str, Any]] = []
     config_error = ""
     is_demo = False
 
@@ -257,6 +284,7 @@ async def journal_home(
             drive = DriveClient(settings)
             archives = drive.list_archives()
             edition = drive.read_edition(date)
+            bookmarks = drive.read_bookmarks()
         except Exception as exc:
             logger.exception("Erreur de lecture Google Drive : %s", exc)
             config_error = f"Impossible de lire Google Drive : {exc}"
@@ -302,8 +330,96 @@ async def journal_home(
             "is_demo": is_demo,
             "timezone": settings.timezone,
             "can_refresh": settings.drive_configured and settings.gemini_configured,
+            "bookmarked_keys": {str(b.get("bookmark_key", "")) for b in bookmarks},
+            "bookmarks_count": len(bookmarks),
         },
     )
+
+
+@app.get("/bookmarks", response_class=HTMLResponse)
+async def bookmarks_page(request: Request, settings: Settings = Depends(get_settings)):
+    user = get_current_user(request, settings)
+    if not user:
+        return RedirectResponse(url="/login", status_code=302)
+
+    bookmarks: list[dict[str, Any]] = []
+    config_error = ""
+    if settings.drive_configured:
+        try:
+            bookmarks = DriveClient(settings).read_bookmarks()
+        except Exception as exc:
+            logger.exception("Erreur lecture bookmarks : %s", exc)
+            config_error = f"Impossible de lire les favoris sur Google Drive : {exc}"
+    elif not settings.demo_mode:
+        config_error = "Google Drive n'est pas encore configuré."
+
+    return templates.TemplateResponse(
+        request,
+        "bookmarks.html",
+        {
+            "app_name": settings.app_name,
+            "user": user,
+            "bookmarks": bookmarks,
+            "bookmarks_count": len(bookmarks),
+            "config_error": config_error,
+            "timezone": settings.timezone,
+        },
+    )
+
+
+@app.get("/api/bookmarks")
+async def api_list_bookmarks(request: Request, settings: Settings = Depends(get_settings)):
+    user = get_current_user(request, settings)
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Non authentifié.")
+    if settings.drive_configured:
+        items = await asyncio.to_thread(DriveClient(settings).read_bookmarks)
+        return {"items": items, "count": len(items)}
+    return {"items": [], "count": 0}
+
+
+@app.post("/api/bookmarks/toggle")
+async def api_toggle_bookmark(request: Request, settings: Settings = Depends(get_settings)):
+    user = get_current_user(request, settings)
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Non authentifié.")
+    if not settings.drive_configured:
+        raise HTTPException(status_code=503, detail="Google Drive non configuré.")
+
+    payload = await request.json()
+    key = str(payload.get("bookmark_key") or "").strip()
+    if not key:
+        raise HTTPException(status_code=400, detail="bookmark_key manquant.")
+
+    item = {
+        "bookmark_key": key,
+        "id": str(payload.get("id") or ""),
+        "title": str(payload.get("title") or "Sans titre")[:240],
+        "category": str(payload.get("category") or "")[:120],
+        "tag": str(payload.get("tag") or "Actualité")[:60],
+        "summary": str(payload.get("summary") or "")[:1500],
+        "why_it_matters": str(payload.get("why_it_matters") or "")[:400],
+        "links": [
+            {"label": str(lk.get("label") or "Source")[:80], "url": str(lk.get("url") or "")}
+            for lk in (payload.get("links") or [])
+            if isinstance(lk, dict) and str(lk.get("url") or "").startswith(("http://", "https://"))
+        ][:3],
+        "image_url": clean_image_url(str(payload.get("image_url") or "")),
+        "source_name": str(payload.get("source_name") or "")[:120],
+        "edition_date": str(payload.get("edition_date") or ""),
+        "reading_time_min": int(payload.get("reading_time_min") or 2),
+        "saved_at": datetime.now(ZoneInfo(settings.timezone)).isoformat(),
+    }
+
+    try:
+        saved, updated = await asyncio.to_thread(DriveClient(settings).toggle_bookmark, item)
+        return JSONResponse(
+            content={"saved": saved, "count": len(updated), "bookmark_key": key},
+            status_code=200,
+        )
+    except Exception as exc:
+        logger.exception("Erreur toggle bookmark : %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc))
 
 
 @app.get("/api/editions")

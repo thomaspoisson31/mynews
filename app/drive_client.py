@@ -327,3 +327,41 @@ class DriveClient:
                     logger.warning("Suppression échouée pour %s : %s", f["name"], exc)
 
         return {"file_id": file_id, "file_name": filename, "pruned": deleted}
+
+    # --- Stateless "À lire plus tard" bookmarks (stored as /archives/bookmarks.json) ---
+    # Not matched by EDITION_FILE_RE, so never pruned by 7-day retention.
+
+    def read_bookmarks(self) -> list[dict[str, Any]]:
+        folder = self._find_child(self.root_folder_id, "archives", FOLDER_MIME)
+        if not folder:
+            return []
+        file_meta = self._find_child(folder["id"], "bookmarks.json")
+        if not file_meta:
+            return []
+        try:
+            raw = self._download_text(file_meta["id"], file_meta.get("mimeType"))
+            data = json.loads(raw)
+            items = data.get("items", []) if isinstance(data, dict) else []
+            return items if isinstance(items, list) else []
+        except Exception as exc:
+            logger.warning("Impossible de lire bookmarks.json : %s", exc)
+            return []
+
+    def save_bookmarks(self, items: list[dict[str, Any]]) -> str:
+        folder_id = self._ensure_subfolder("archives")
+        return self._upsert_json_file(folder_id, "bookmarks.json", {"items": items})
+
+    def toggle_bookmark(self, item: dict[str, Any]) -> tuple[bool, list[dict[str, Any]]]:
+        """Toggle bookmark ON/OFF by bookmark_key. Returns (is_saved_now, updated_list)."""
+        key = str(item.get("bookmark_key") or "").strip()
+        if not key:
+            raise ValueError("bookmark_key manquant.")
+        current = self.read_bookmarks()
+        remaining = [b for b in current if str(b.get("bookmark_key") or "") != key]
+        if len(remaining) < len(current):
+            self.save_bookmarks(remaining)
+            return False, remaining
+        # Save newest bookmark at the top
+        updated = [item, *current]
+        self.save_bookmarks(updated)
+        return True, updated

@@ -149,6 +149,8 @@ async def fetch_rss_candidates(
             500,
         )
         img = _extract_feed_image(entry) or feed_image
+        if img and is_generic_placeholder_image(img):
+            img = ""
         if source_type == "Vidéo" and not img:
             img = _youtube_thumbnail_from_url(link)
 
@@ -298,10 +300,13 @@ async def fetch_og_image(url: str) -> str:
                 if tag and tag.get("content"):
                     img_url = str(tag["content"]).strip()
                     if img_url.startswith("//"):
-                        return f"https:{img_url}"
-                    if img_url.startswith("/"):
-                        return urljoin(str(resp.url), img_url)
-                    if img_url.startswith(("http://", "https://")):
+                        img_url = f"https:{img_url}"
+                    elif img_url.startswith("/"):
+                        img_url = urljoin(str(resp.url), img_url)
+                    if (
+                        img_url.startswith(("http://", "https://"))
+                        and not is_generic_placeholder_image(img_url)
+                    ):
                         return img_url
     except Exception:
         return ""
@@ -309,16 +314,18 @@ async def fetch_og_image(url: str) -> str:
 
 
 def is_generic_placeholder_image(url: str) -> bool:
-    """Detect generic aggregator logos (e.g. Google News blue 'G' icon) to replace them."""
+    """Detect generic aggregator/Google logos (e.g. Google News blue 'G' icon)."""
     if not url:
         return True
     low = url.lower()
     generic_markers = (
         "news.google.com",
-        "lh3.googleusercontent.com/j6_cofbogxhri9im864nl",
-        "gstatic.com/images/branding",
-        "googleusercontent.com/j6_cofbogxhri9im864nl",
-        "google.com/images/branding",
+        "googleusercontent.com",
+        "gstatic.com",
+        "google.com/images",
+        "google.com/favicon",
+        "ggpht.com",
+        "favicon.ico",
     )
     return any(m in low for m in generic_markers)
 

@@ -129,4 +129,76 @@
   document.querySelectorAll('[data-trigger-refresh]').forEach((btn) => {
     btn.addEventListener('click', () => triggerRefresh(btn));
   });
+
+  // Bookmark ("À lire plus tard") toggle -> POST /api/bookmarks/toggle
+  function updateBookmarkNavCount(count) {
+    const badge = document.getElementById('nav-bookmarks-count');
+    if (!badge) return;
+    badge.textContent = String(count);
+    if (document.getElementById('bookmarks-page-title')) {
+      badge.hidden = false;
+    } else {
+      badge.hidden = count <= 0;
+    }
+  }
+
+  document.querySelectorAll('.bookmark-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      let payload = null;
+      try {
+        payload = JSON.parse(btn.getAttribute('data-bookmark') || '{}');
+      } catch (e) {
+        showToast('Impossible de lire les données de cet article.', 4000);
+        return;
+      }
+      const svg = btn.querySelector('svg');
+      btn.disabled = true;
+
+      try {
+        const resp = await fetch('/api/bookmarks/toggle', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+          },
+          body: JSON.stringify(payload),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          throw new Error(data.detail || `Erreur HTTP ${resp.status}`);
+        }
+        const saved = Boolean(data.saved);
+        btn.classList.toggle('is-saved', saved);
+        btn.setAttribute('aria-pressed', saved ? 'true' : 'false');
+        const label = saved ? 'Retirer de À lire plus tard' : 'Ajouter à À lire plus tard';
+        btn.setAttribute('title', label);
+        btn.setAttribute('aria-label', label);
+        if (svg) svg.setAttribute('fill', saved ? 'currentColor' : 'none');
+
+        if (typeof data.count === 'number') {
+          updateBookmarkNavCount(data.count);
+        }
+
+        if (!saved && btn.getAttribute('data-remove-on-unsave') === 'true') {
+          const card = btn.closest('[data-bookmark-card]');
+          if (card) {
+            card.remove();
+          }
+          const grid = document.getElementById('bookmarks-grid');
+          if (grid && grid.children.length === 0) {
+            window.location.reload();
+          }
+        }
+
+        showToast(
+          saved ? 'Ajouté à « À lire plus tard ».' : 'Retiré de « À lire plus tard ».',
+          2500
+        );
+      } catch (err) {
+        showToast(`Erreur : ${err.message}`, 5000);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
 })();

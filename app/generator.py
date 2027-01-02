@@ -21,7 +21,8 @@ logger = logging.getLogger(__name__)
 
 
 async def _enrich_missing_images(edition: Edition) -> None:
-    """Fetch OpenGraph images for missing or generic aggregator logos (e.g. Google News 'G')."""
+    """Fetch real OpenGraph images for missing or generic aggregator logos.
+    If no real editorial image is found, leave image_url empty (clean card without image)."""
     async def _resolve(article):
         if (
             article.image_url
@@ -35,7 +36,6 @@ async def _enrich_missing_images(edition: Edition) -> None:
             if og and not is_generic_placeholder_image(og):
                 article.image_url = og
                 return
-        article.image_url = fallback_image_for_category(article.category, article.id + article.title)
 
     await asyncio.gather(*(_resolve(a) for a in edition.articles), return_exceptions=True)
 

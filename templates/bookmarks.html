@@ -1,0 +1,144 @@
+{% extends "base.html" %}
+{% block title %}À lire plus tard — {{ app_name }}{% endblock %}
+
+{% macro tag_class(tag) -%}
+  {%- if tag == "Actualité" -%}tag-news
+  {%- elif "Souvenir" in tag or "saviez" in tag -%}tag-cold
+  {%- elif tag == "Vidéo" -%}tag-video
+  {%- elif tag == "Podcast" -%}tag-podcast
+  {%- else -%}tag-news{%- endif -%}
+{%- endmacro %}
+
+{% block content %}
+<header class="site-header">
+  <div class="container header-inner">
+    <div class="header-meta-left">
+      <a href="/" class="read-link">← Édition du jour</a>
+    </div>
+
+    <a href="/" class="masthead-brand">
+      <span class="masthead-title">{{ app_name }}</span>
+    </a>
+
+    <div class="header-actions">
+      <button type="button" class="btn-icon theme-toggle" aria-label="Basculer entre mode clair et sombre" title="Mode clair / sombre">
+        <span class="theme-icon-light">☀</span>
+        <span class="theme-icon-dark">☾</span>
+      </button>
+
+      <a href="/" class="btn-ghost">Journal</a>
+
+      {% if user and not user.is_demo %}
+        <a href="/logout" class="btn-ghost" title="Déconnexion ({{ user.email }})">Sortir</a>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="container subheader-bar">
+    <div class="freshness-info">
+      <strong id="bookmarks-page-title">À lire plus tard</strong>
+      <span class="meta-sep">•</span>
+      <span><span id="nav-bookmarks-count">{{ bookmarks_count }}</span> article{{ 's' if bookmarks_count != 1 else '' }} enregistré{{ 's' if bookmarks_count != 1 else '' }}</span>
+    </div>
+    <div class="freshness-info">
+      <span>Conservés sur Google Drive (non supprimés au bout de 7 jours)</span>
+    </div>
+  </div>
+</header>
+
+<main class="container main-content">
+  {% if config_error %}
+    <div class="empty-state">
+      <h2>Erreur</h2>
+      <p>{{ config_error }}</p>
+    </div>
+  {% elif not bookmarks %}
+    <div class="empty-state">
+      <h2>Aucun article enregistré</h2>
+      <p>
+        Cliquez sur l'icône marque-page d'un article depuis la une ou la grille du jour pour le
+        conserver ici et le lire plus tard.
+      </p>
+      <a href="/" class="btn btn-primary">Revenir au journal</a>
+    </div>
+  {% else %}
+    <section class="articles-grid" id="bookmarks-grid" aria-label="Articles à lire plus tard">
+      {% for art in bookmarks %}
+        {% set art_img = art.image_url | clean_image %}
+        <article class="story-card" data-bookmark-card="{{ art.bookmark_key }}">
+          {% if art_img %}
+            <div class="story-media">
+              <img src="{{ art_img }}" alt="{{ art.title }}" loading="lazy" referrerpolicy="no-referrer">
+              <span class="card-tag {{ tag_class(art.tag) }}">{{ art.tag }}</span>
+            </div>
+          {% endif %}
+
+          <div class="story-body">
+            <div class="card-kicker-row">
+              <span class="card-kicker">
+                {% if not art_img %}<span class="card-tag-inline {{ tag_class(art.tag) }}">{{ art.tag }}</span>{% endif %}
+                {{ art.category }}
+              </span>
+              <div class="card-meta-right">
+                <span class="reading-time">{{ art.reading_time_min }} min</span>
+                <button
+                  type="button"
+                  class="bookmark-btn is-saved"
+                  data-bookmark='{{ art | tojson | forceescape }}'
+                  data-remove-on-unsave="true"
+                  aria-pressed="true"
+                  title="Retirer de À lire plus tard"
+                  aria-label="Retirer de À lire plus tard"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <h2 class="story-title">
+              {% if art.links %}
+                <a href="{{ art.links[0].url }}" target="_blank" rel="noopener noreferrer">
+                  {{ art.title }}
+                </a>
+              {% else %}
+                {{ art.title }}
+              {% endif %}
+            </h2>
+
+            <p class="story-summary">{{ art.summary }}</p>
+
+            {% if art.why_it_matters %}
+              <p class="story-why">{{ art.why_it_matters }}</p>
+            {% endif %}
+
+            <div class="card-footer">
+              <span class="source-name">
+                {{ art.source_name }}
+                {% if art.edition_date %}· {{ art.edition_date | fr_short }}{% endif %}
+              </span>
+              <div class="card-links">
+                {% for link in art.links %}
+                  <a href="{{ link.url }}" target="_blank" rel="noopener noreferrer" class="read-link">
+                    {% if art.tag == "Vidéo" %}Regarder{% elif art.tag == "Podcast" %}Écouter{% else %}Lire{% endif %} ↗
+                  </a>
+                {% endfor %}
+              </div>
+            </div>
+          </div>
+        </article>
+      {% endfor %}
+    </section>
+  {% endif %}
+</main>
+
+<footer class="site-footer">
+  <div class="container footer-inner">
+    <div><strong>{{ app_name }}</strong> — Liste « À lire plus tard »</div>
+    <div class="footer-right">
+      100 % stateless · Google Drive · <a href="/privacy" style="text-decoration: underline;">Confidentialité</a>
+    </div>
+  </div>
+</footer>
+{% endblock %}
